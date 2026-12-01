@@ -1,0 +1,8 @@
+{"format_version":1,"run_id":"unset","source_kind":"REAL","code_version":null,"config_version":null,"strategy_version":null,"node_id":1,"session_id":"n1-0442853D","event_seq":10,"monotonic_ms":375238,"clock_basis":"node_session","message_id":{"source_id":1,"boot_counter":7,"sequence":103},"event":"MESSAGE_CREATED","result":"OK","reason":null,"details":{"destination_id":2}}
+QUEUED seq=103
+{"format_version":1,"run_id":"unset","source_kind":"REAL","code_version":null,"config_version":null,"strategy_version":null,"node_id":1,"session_id":"n1-0442853D","event_seq":11,"monotonic_ms":375271,"clock_basis":"node_session","message_id":{"source_id":1,"boot_counter":7,"sequence":103},"event":"DATA_TX","result":"OK","reason":null,"details":{"peer_id":2,"attempt":1,"frame_bytes":39,"tx_scope":"local_uart_queued"},"channel":"uart1"}
+TX  seq=103 attempt=1 len=39
+{"format_version":1,"run_id":"unset","source_kind":"REAL","code_version":null,"config_version":null,"strategy_version":null,"node_id":1,"session_id":"n1-0442853D","event_seq":12,"monotonic_ms":375391,"clock_basis":"node_session","message_id":{"source_id":1,"boot_counter":7,"sequence":103},"event":"ACK_RX","result":"OK","reason":null,"details":{"peer_id":2,"ack_status":"ACCEPTED","frame_bytes":23},"channel":"uart1"}
+ACK seq=103 status=ACCEPTED
+{"format_version":1,"run_id":"unset","source_kind":"REAL","code_version":null,"config_version":null,"strategy_version":null,"node_id":1,"session_id":"n1-0442853D","event_seq":13,"monotonic_ms":375425,"clock_basis":"node_session","message_id":{"source_id":1,"boot_counter":7,"sequence":103},"event":"HOP_CONFIRMED","result":"OK","reason":null,"details":{"peer_id":2,"ack_status":"ACCEPTED"}}
+HOP_CONFIRMED 本跳完成

@@ -4,12 +4,20 @@ A 主责，B 配合协议，D 配合电脑串口。已有板内自测草图及�
 
 - [板内自测](tests/MobiWeave_Stream_Timeout_Test/MobiWeave_Stream_Timeout_Test.ino)：CRC、DATA 编解码、流式解析与模拟时间超时测试；负责人报告板端通过。
 - [空口联调](tests/MobiWeave_Link_Test/README.md)：真实串口和无线链路准备程序；实测记录见 [2026-11-21 空口联调记录](../Tests/hardware-bringup-2026-11-21.md)。
-- 两份草图各自独立打开，不应合并到同一个 Arduino 草图目录。
+- [双板 ACK 联调](tests/MobiWeave_Node_Test/README.md)：各草图独立打开；[LoRa ACK 实测日志](../Tests/raw/2026-12-01-two-node-lora-ack/)记录了两节点正常收发。
 
-先交付硬件型号/数量清单、官方资料来源、供电与接线说明、开发环境、构建/烧录步骤和串口记录。引脚以实际模块为准，未知项填待确认。ESP32 与 LoRa 已购买，当前实际到货数量与其他硬件状态待负责人更新；不假定数量和型号。
+近期节点不带屏幕。坐标由手机经低功耗蓝牙（BLE）交给节点。整条手机坐标 → BLE → 节点 → LoRa → 队友节点 → 队友手机显示作为整体还没有实现，也没有整段验证。ESP 与 LoRa 的实验台通信，以及两节点无线通信，在已有记录的条件内已经做过。手机与 ESP32 的 BLE 双向通信已有独立记录，队友手机显示与整段集成仍待验证。独立 GNSS 不列入近期预算；已到货模块和预留接口见硬件清单，不新购。
 
-- [gateway](gateway/README.md)：网关板端，电脑端放 Host。
-- [固定节点](nodes/fixed%20nodes/README.md)：节点收发、缓存与转发。
-- 移动节点按同一协议配置，后续确有代码时再补目录，不提前堆占位文件。
+尚无已核验的整条徒步链路固件。2026-11-17 保留了 ESP↔LoRa 的接线与串口 bring-up。2026-11-18 的短文字和 4 帧 DATA/CRC 见[团队日志](../docs/ProjectLog/TeamLog/2026-11-18-双节点LoRa互传与DATA-CRC验证.md)，没有 ACK，不是整条徒步链路。
 
-11 月先核对硬件、有板做串口、准备无线测试步骤；无线实物验收在到货后进行。任务 [#2](https://github.com/China-wzy41/MobiWeave-Protocol/issues/2)、[#3](https://github.com/China-wzy41/MobiWeave-Protocol/issues/3)、[#11](https://github.com/China-wzy41/MobiWeave-Protocol/issues/11)。标准见[协议](../docs/protocol/README.md)和[实验方法](../docs/experiments/README.md)，记录放 [Tests](../Tests/README.md)。
+- [硬件清单与接线](hardware/硬件清单与接线.md)
+- [2026-11-17 工程日志](../docs/ProjectLog/A_wzy/2026-11-17-电脑-ESP32-S3-LoRa串口联调.md)
+- [板1、板2](hardware/2026-11-17-ESP32-LoRa成功板记录.md)
+- [开发环境与烧录](hardware/开发环境与烧录.md)
+- [初次连接测试](初次连接测试/README.md)：2026-11-17 用过的 AT 程序。这份 AT 记录是串口，不是两节点无线记录。
+- [LoRa USB 桥](LoRaUsbBridge/README.md)：两块板共用的 USB 与 LoRa 字节转发。编译通过不等于已经烧录或无线通过。
+- [芯路城 ESP32-S3 资料](hardware/vendor/xinlu-esp32s3/README.md)：普通 N16R8 图纸。新买的两块到货未确认，不是板1、板2。
+- [固定节点](<nodes/fixed nodes/README.md>)：目录还没有可运行的徒步节点程序。
+- 串口记录、已有无线记录与待补验收步骤在 [Tests](../Tests/README.md)。
+
+方向见 [长期计划](../docs/planning/长期计划.md)。
