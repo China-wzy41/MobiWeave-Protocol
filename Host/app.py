@@ -200,8 +200,8 @@ class App:
         link_box.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         lcols = ("pair", "channel", "status", "evidence")
         self.link_tree = ttk.Treeview(link_box, columns=lcols, show="headings", height=6)
-        for key, title, width in (("pair", "链路", 104), ("channel", "通道", 56),
-                                  ("status", "状态", 96), ("evidence", "判据", 210)):
+        for key, title, width in (("pair", "链路", 92), ("channel", "通道", 52),
+                                  ("status", "状态", 86), ("evidence", "判据", 260)):
             self.link_tree.heading(key, text=title)
             self.link_tree.column(key, width=width, anchor="w")
         link_sb = ttk.Scrollbar(link_box, orient="vertical", command=self.link_tree.yview)

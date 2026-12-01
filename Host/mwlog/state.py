@@ -292,8 +292,8 @@ def build(loaded: LoadResult, t_down_ms: int = DEFAULT_T_DOWN_MS) -> ViewState:
             link.status = STATUS_OK
             # 恢复过的链路要能一眼看出来：只写"最近一次成功"会让人以为从没断过。
             if link.last_fail_ms is not None:
-                link.evidence = (f"最近一次成功在 {link.last_success_ms} ms"
-                                 f"（此前 {link.last_fail_ms} ms 判过断开，已恢复）")
+                # 简短些：链路表的「判据」列放不下长句会被截断
+                link.evidence = f"{link.last_success_ms} ms 成功 · {link.last_fail_ms} 断过"
             else:
                 link.evidence = f"最近一次成功在 {link.last_success_ms} ms"
         else:
