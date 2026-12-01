@@ -254,7 +254,13 @@ def build(loaded: LoadResult, t_down_ms: int = DEFAULT_T_DOWN_MS) -> ViewState:
         # ---- 链路（本跳推断）
         peer = rec.peer_id
         if peer is not None:
-            channel = rec.channel or "-"
+            channel = rec.channel
+            if channel is None:
+                # 规范里 channel 对 LINK_UP/LINK_DOWN 是必填，但实际日志常缺。
+                # 缺的时候如果这一对节点已经有**唯一**一条链路行，就并进去；
+                # 否则同一对节点会出现「1 <-> 2 (uart1)」和「1 <-> 2 (-)」两行，界面看着像两段链路。
+                same_pair = [k for k in links if k[0] == rec.node_id and k[1] == peer]
+                channel = links[same_pair[0]].channel if len(same_pair) == 1 else "-"
             lkey = (rec.node_id, peer, channel)
             link = links.get(lkey)
             if link is None:
@@ -284,7 +290,12 @@ def build(loaded: LoadResult, t_down_ms: int = DEFAULT_T_DOWN_MS) -> ViewState:
             link.evidence = f"最近一次成功在 {link.last_success_ms} ms，已超过 {t_down_ms} ms 无新证据"
         elif link.last_success_ms is not None:
             link.status = STATUS_OK
-            link.evidence = f"最近一次成功在 {link.last_success_ms} ms"
+            # 恢复过的链路要能一眼看出来：只写"最近一次成功"会让人以为从没断过。
+            if link.last_fail_ms is not None:
+                link.evidence = (f"最近一次成功在 {link.last_success_ms} ms"
+                                 f"（此前 {link.last_fail_ms} ms 判过断开，已恢复）")
+            else:
+                link.evidence = f"最近一次成功在 {link.last_success_ms} ms"
         else:
             link.status = STATUS_UNKNOWN
             link.evidence = "没有成功证据"
