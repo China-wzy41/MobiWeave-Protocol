@@ -11,7 +11,8 @@
 规则（来自任务 #20 与组员口头约定）：
     R1 正常单跳收发：有 DATA_TX + 本跳 ACK，没有最终交付 → 必须显示「本跳已确认」
     R2 重发场景：同一个 message_id 的多次发送必须归在同一条消息下，attempt 从 1 连续递增，
-       且最终状态是「本跳已确认」或「已送达」
+       且最终落到一个**终态**——「本跳已确认」/「已送达」，或者全部失败时的「本轮失败」；
+       不能停在「已发出，等确认」这种中间态
     R3 只有出现 APP_DELIVERED 才允许显示「已送达」
     R4 没有任何确认证据的消息不能显示成「正常/已送达」，只能是「已发出，等确认」或更早的状态
 
@@ -102,13 +103,16 @@ def main(argv: list) -> int:
         if msg.tx_count and has_ack and not msg.delivered and not terminal:
             check(f"R1 {tag} 正常单跳显示本跳已确认", msg.state == "本跳已确认",
                   f"实际显示「{msg.state}」，DATA_TX {msg.tx_count} 次，ACK={msg.last_ack}")
-        # R2 重发：多次发送 + attempts 连续 + 最终确认为止
+        # R2 重发：多次发送 + attempts 连续 + 最后落到终态（确认 / 送达 / 全失败）
         if len(attempts) >= 2:
             contiguous = attempts == list(range(1, len(attempts) + 1))
             check(f"R2 {tag} 重发归在同一条消息下（attempt 连续）", contiguous,
                   f"attempt 列表 {attempts}")
-            check(f"R2 {tag} 重发后状态是确认类", msg.state in ("本跳已确认", "已送达"),
-                  f"实际显示「{msg.state}」")
+            # 重发不保证成功：三次都超时时，正确结局就是「本轮失败」，不能要求必须是确认类。
+            # 真正要防的是"停在中间态"（已发出，等确认），那说明最后一次发送没有结算。
+            check(f"R2 {tag} 重发后落到终态（确认 / 送达 / 全失败）",
+                  msg.state in ("本跳已确认", "已送达", "本轮失败"),
+                  f"实际显示「{msg.state}」，不能停在中间态")
         # R3 已送达只能由 APP_DELIVERED 触发
         if msg.state == "已送达":
             check(f"R3 {tag} 已送达必须有最终交付事件", msg.delivered,
