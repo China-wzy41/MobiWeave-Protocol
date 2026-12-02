@@ -1,6 +1,12 @@
 # 硬件与固件
 
-近期节点不带屏幕。坐标由手机经低功耗蓝牙（BLE）交给节点。整条手机坐标 → BLE → 节点 → LoRa → 队友节点 → 队友手机显示作为整体还没有实现，也没有整段验证。ESP 与 LoRa 的实验台通信，以及两节点无线通信，在已有记录的条件内已经做过。BLE、队友手机显示和整段集成还没做。独立 GNSS 不列入近期预算；已到货模块和预留接口见硬件清单，不新购。
+A 主责，B 配合协议，D 配合电脑串口。已有板内自测草图及空口联调草图，正式节点固件仍未完成。
+
+- [板内自测](tests/MobiWeave_Stream_Timeout_Test/MobiWeave_Stream_Timeout_Test.ino)：CRC、DATA 编解码、流式解析与模拟时间超时测试；负责人报告板端通过。
+- [空口联调](tests/MobiWeave_Link_Test/README.md)：真实串口和无线链路准备程序；实测记录见 [2026-11-21 空口联调记录](../Tests/hardware-bringup-2026-11-21.md)。
+- [双板 ACK 联调](tests/MobiWeave_Node_Test/README.md)：各草图独立打开；[LoRa ACK 实测日志](../Tests/raw/2026-12-01-two-node-lora-ack/)记录了两节点正常收发。
+
+近期节点不带屏幕。坐标由手机经低功耗蓝牙（BLE）交给节点。整条手机坐标 → BLE → 节点 → LoRa → 队友节点 → 队友手机显示作为整体还没有实现，也没有整段验证。ESP 与 LoRa 的实验台通信，以及两节点无线通信，在已有记录的条件内已经做过。手机与 ESP32 的 BLE 双向通信已有独立记录，队友手机显示与整段集成仍待验证。独立 GNSS 不列入近期预算；已到货模块和预留接口见硬件清单，不新购。
 
 尚无已核验的整条徒步链路固件。2026-11-17 保留了 ESP↔LoRa 的接线与串口 bring-up。2026-11-18 的短文字和 4 帧 DATA/CRC 见[团队日志](../docs/ProjectLog/TeamLog/2026-11-18-双节点LoRa互传与DATA-CRC验证.md)，没有 ACK，不是整条徒步链路。
 
