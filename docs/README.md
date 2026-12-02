@@ -1,6 +1,7 @@
 # 文档
 
 - [长期计划](planning/长期计划.md)：2026-11-23 更新后的唯一长期计划。
+- [MobiWeave项目计划](planning/MobiWeave项目计划.md)：当前正式项目计划。排版版见 [MobiWeave项目计划.pdf](planning/MobiWeave项目计划.pdf)。
 - [协议说明](protocol/README.md)：v1 在哪个分支，`main` 上的讨论稿不是冻结文本。
 - [怎么验证](method/README.md)：分段验证，以及野外用电台之前要核对什么。
 - [研究范围](research/README.md)：轻量延迟容忍。数字孪生不在当前交付里。
