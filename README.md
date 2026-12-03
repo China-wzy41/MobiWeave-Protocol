@@ -13,7 +13,7 @@
 
 ## 从这里进入
 
-- [长期计划](docs/planning/长期计划.md)
+- [长期计划](docs/planning)
 - [硬件与固件](Firmware/README.md)
 - [协议说明](docs/protocol/README.md)
 - [怎么验证](docs/method/README.md)
