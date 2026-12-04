@@ -3,13 +3,13 @@
 接收 ESP32 经 **BLE** 送来的 V1 帧，解析出位置和短文字显示在手机上。
 
 > **工程位置：`D:\MobiWeaveApp`**（纯英文路径，原因见文末「路径必须纯英文」）。
-> 现状（2026-12-04）：**帧编解码已按冻结的协议 V1 重写，23 项单测全过，能出 APK**；
+> 现状（2026-12-04）：**帧编解码已按冻结的协议 V1 重写，27 项单测全过，且与仓库 `tools/mwframe.py` 逐字节一致**；
 > **没在真机上跑过**，因为手机 ↔ 节点这一段怎么传还没定（见 `docs/v1-frame-in-app.md` §四）。
 
 ## 已验证什么
 
 ```
-gradlew.bat test           → 23 项通过（MwFrameCodec 16 + MwFrameAssembler 7）
+gradlew.bat test           → 27 项通过（MwFrameCodec 16 + MwFrameAssembler 7 + 交叉验证 4）
 gradlew.bat assembleDebug  → app-debug.apk，15.9 MB
 ```
 
@@ -29,6 +29,9 @@ payload_type 1 = UTF-8 文本，2 = 8 字节经纬度（lat_e7/lon_e7，int32 �
 对照表、字段偏移、以及"哪一段还没定"全写在 [`docs/v1-frame-in-app.md`](docs/v1-frame-in-app.md)。
 
 单测里有一条就是协议文档给的编码样例：纬度 31.2304 / 经度 121.4737 → `80 61 9D 12 68 6A 67 48`。
+
+另外 4 条是**交叉验证**：用 main 上的参考实现 `tools/mwframe.py` 造出 DATA / ACK / 中文文字三帧的十六进制，
+断言我的编码结果与它**逐字节相同**、解析结果一致。两套实现互通，不是自说自话。
 
 ## 界面上的三条硬规则
 
