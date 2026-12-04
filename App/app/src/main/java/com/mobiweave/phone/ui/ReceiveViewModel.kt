@@ -93,6 +93,7 @@ data class UiState(
     val framesBad: Int = 0,
     val droppedBytes: Int = 0,
     val pendingBytes: Int = 0,
+    val showAllDevices: Boolean = false,
 )
 
 /**
@@ -157,6 +158,12 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- 对外动作 ----------------
 
     fun startScan() = ble.startScan()
+
+    /** 调试用：把附近所有 BLE 设备都列出来（默认只列自己的节点）。 */
+    fun setShowAllDevices(value: Boolean) {
+        ble.showAllDevices = value
+        _state.value = _state.value.copy(showAllDevices = value)
+    }
 
     fun stopScan() = ble.stopScan()
 

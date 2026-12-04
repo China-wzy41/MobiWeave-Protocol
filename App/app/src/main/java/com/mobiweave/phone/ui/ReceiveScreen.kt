@@ -49,12 +49,15 @@ fun ReceiveScreen(
     onDisconnect: () -> Unit,
     onInjectDemo: () -> Unit,
     onClearProblems: () -> Unit,
+    onShowAllDevices: (Boolean) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxWidth().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { ConnectionCard(state, onScan, onStopScan, onConnect, onDisconnect, onInjectDemo) }
+        item {
+            ConnectionCard(state, onScan, onStopScan, onConnect, onDisconnect, onInjectDemo, onShowAllDevices)
+        }
 
         if (state.peersFound.isNotEmpty() &&
             (state.ble is BleClient.State.Scanning || state.ble is BleClient.State.Idle)
@@ -244,6 +247,7 @@ private fun ConnectionCard(
     onConnect: (String) -> Unit,
     onDisconnect: () -> Unit,
     onInjectDemo: () -> Unit,
+    onShowAllDevices: (Boolean) -> Unit,
 ) {
     Card {
         Column(Modifier.padding(12.dp)) {
@@ -266,6 +270,19 @@ private fun ConnectionCard(
                     Button(onClick = onScan) { Text("扫描设备") }
                 }
                 OutlinedButton(onClick = onInjectDemo) { Text("注入测试帧") }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "显示附近所有 BLE 设备",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.Switch(
+                    checked = state.showAllDevices,
+                    onCheckedChange = onShowAllDevices,
+                )
             }
 
             Spacer(Modifier.height(8.dp))

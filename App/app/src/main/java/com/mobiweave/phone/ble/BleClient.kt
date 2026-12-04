@@ -37,7 +37,7 @@ class BleClient(private val context: Context) {
         const val REQUESTED_MTU = 247
 
         /** 板子的广播名各家不同：A 那边看到的是 "UART Service"，自己烧的可能是 node-1 / ESP32-S3。 */
-        private val NAME_HINTS = listOf("uart", "mobi", "node", "esp", "lora")
+        private val NAME_HINTS = listOf("uart", "mobi", "node", "esp", "lora")  // 已弃用，改用 DeviceFilter
     }
 
     data class Peer(val name: String?, val address: String, val rssi: Int)
@@ -72,6 +72,13 @@ class BleClient(private val context: Context) {
     private var scanning = false
     private var mtu = 23
 
+    /** 调试开关：true 时把附近所有 BLE 设备都列出来；默认只列自己的节点。 */
+    var showAllDevices = false
+        set(value) {
+            field = value
+            if (value) _peers.value = emptyList()
+        }
+
     val isBluetoothReady: Boolean
         get() = adapter?.isEnabled == true
 
@@ -81,9 +88,10 @@ class BleClient(private val context: Context) {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val record = result.scanRecord
             val name = record?.deviceName ?: result.device.name
-            val advertised = record?.serviceUuids?.any { it.uuid == SERVICE_UUID } == true
-            val nameHit = name != null && NAME_HINTS.any { name.contains(it, ignoreCase = true) }
-            if (!advertised && !nameHit) return
+            // 默认只留自己的节点：带 UART 服务 UUID，或名字以 MobiWeave- 开头。
+            // 不能用「名字含 mobi」——会把共享单车 Mobike 全扫进来。
+            if (!showAllDevices &&
+                !DeviceFilter.isLikelyNode(name, record?.serviceUuids?.map { it.uuid })) return
 
             val peer = Peer(name, result.device.address, result.rssi)
             _peers.value = (_peers.value.filterNot { it.address == peer.address } + peer)

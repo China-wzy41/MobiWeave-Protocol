@@ -117,6 +117,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     onDisconnect = vm::disconnect,
                     onInjectDemo = vm::injectDemo,
                     onClearProblems = vm::clearProblems,
+                    onShowAllDevices = vm::setShowAllDevices,
                 )
                 else -> Placeholder()
             }
