@@ -66,18 +66,57 @@ A5 5A | version(1) | frame_type(1) | body_length(2, LE) | body | crc16(2, LE)
    不参与当前位置判断。`lifetime_ms = 0` 表示发送端没声明有效期，界面写「未声明有效期」。
 3. **本跳 ≠ 送达**：收到 ACK 只显示「本跳确认 · 只代表节点收到了」，界面上没有「已送达」。
 
-## 四、还没定的一件事：手机 ↔ 节点这一段怎么传
+## 四、手机 ↔ 节点这一段：**已定 A 路**（2026-12-04）
 
-协议文档冻结的是**空口（LoRa）**帧格式；串口那节写了半帧/多帧的解析规则。
-但**手机经 BLE 连本机节点**这一段，目前板端跑的是 `Lora_BLE_Bridge`（裸字节透传），
-还没有把 V1 帧接进 BLE 侧。两条路：
+协议文档冻结的是**空口（LoRa）**帧格式；手机经 BLE 连本机节点这一段，团队已定为：
 
-- **A 路（推荐）**：节点在 BLE 侧也走 V1 帧 —— 手机发什么、节点原样进 LoRa；
-  App 现在就是按这条实现的（发/收都是完整 V1 帧，一帧一次写入）。
-- **B 路**：BLE 只当文本管道，V1 只在节点之间用 —— 那 App 里的 `MwFrameCodec`
-  只在"解析节点回传的字节"时用，发送侧要改成纯文本。
+> **A 路：BLE 上写的就是一整条 V1 DATA 帧**（二进制），不是文本行、不是 JSON。
 
-**在 A 路落地前，App 的发送按钮不会真发东西出去**（`发送` Tab 还是占位）。
+### 4.1 手机发出去的「提交帧」
+
+关键约束：**消息身份只能由节点给**。`sender/source/boot_counter/sequence/hop_*`
+是节点的财产（它持有自己的启动计数），手机不知道也不该知道。所以提交帧里这些字段填 0：
+
+| 字段 | 手机填 | 说明 |
+|---|---|---|
+| `sender_id` / `source_id` / `receiver_id` | **0** | 由节点覆盖 |
+| `boot_counter` / `sequence` | **0** | 由节点覆盖 |
+| `hop_count` / `hop_limit` | **0** | 由节点按路由覆盖 |
+| `age_ms` / `lifetime_ms` | **0** | 由节点覆盖 |
+| `priority` | 0–2 | 手机可以给 |
+| `destination_id` | 必填 | 最终目的节点；0 和 65535 是保留值 |
+| `payload_type` | 1 或 2 | 1 = UTF-8 文本，2 = 8 字节经纬度 |
+| `payload` | ≤132 字节 | 文本不截断；坐标越界直接拒发 |
+
+代码见 `protocol/Submission.kt`：`Submission.text(...)` / `Submission.position(...)`
+→ `Submission.bytes(frame)` 得到要写进 RX 特征的字节。
+
+### 4.2 节点侧必须怎么配合（给固件负责人）
+
+提交帧**不能**套用无线侧的严格校验——身份字段本来就是 0，严格校验会把它判成非法地址。
+
+| 检查项 | 无线侧（LoRa） | BLE 提交帧 |
+|---|---|---|
+| 帧头 / version / frame_type=DATA / body_length | 要 | **要** |
+| CRC16 | 要 | **要** |
+| `sender_id` / `source_id` 是合法地址 | 要 | **不要**（节点自己填） |
+| `boot_counter` / `sequence` 非 0 | 要 | **不要** |
+| payload 合法性（UTF-8 / 8 字节坐标与范围） | 要 | **要** |
+| `hop_count` 规则 | 要 | **不要**（建消息时为 0） |
+
+也就是说 BLE 写入路径要**单独解析**，解析出 `destination + payload_type + payload`，
+再走"建消息"（当前固件里是 `RelayNode::fromPhone`），由节点补全身份后转发。
+
+**当前固件还差一步**：`fromPhone(destination, text, length)` 把 BLE 写入的字节
+**一律当成 UTF-8 文本**（`payloadType` 默认 1），而且没有任何参数能传类型，
+所以位置帧现在发不进去。需要给它加一个 `payloadType` 参数，并在 BLE 路径上
+先解析提交帧外壳。
+
+### 4.3 手机侧现状
+
+接收侧已按 A 路实现（`MwFrameAssembler` 直接吃二进制帧）。
+发送侧由另一位队友负责，合并点就是 `protocol/` 包：他只要调
+`Submission.text(...)` / `Submission.position(...)` → `BleClient.writeFrame(...)`。
 
 ## 五、本阶段没做的
 

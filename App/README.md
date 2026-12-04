@@ -3,13 +3,13 @@
 接收 ESP32 经 **BLE** 送来的 V1 帧，解析出位置和短文字显示在手机上。
 
 > **工程位置：`D:\MobiWeaveApp`**（纯英文路径，原因见文末「路径必须纯英文」）。
-> 现状（2026-12-04）：**帧编解码已按冻结的协议 V1 重写，27 项单测全过，且与仓库 `tools/mwframe.py` 逐字节一致**；
-> **没在真机上跑过**，因为手机 ↔ 节点这一段怎么传还没定（见 `docs/v1-frame-in-app.md` §四）。
+> 现状（2026-12-04）：**帧编解码已按冻结的协议 V1 重写，35 项单测全过，且与仓库 `tools/mwframe.py` 逐字节一致**；
+> **没在真机上跑过**；手机 ↔ 节点这一段已定为 **A 路（BLE 传 V1 帧）**，见 `docs/v1-frame-in-app.md` §四。
 
 ## 已验证什么
 
 ```
-gradlew.bat test           → 27 项通过（MwFrameCodec 16 + MwFrameAssembler 7 + 交叉验证 4）
+gradlew.bat test           → 35 项通过（MwFrameCodec 16 + MwFrameAssembler 7 + 交叉验证 4 + 提交帧 8）
 gradlew.bat assembleDebug  → app-debug.apk，15.9 MB
 ```
 
@@ -70,7 +70,7 @@ App/
     ui/ReceiveScreen.kt          接收界面
     ui/MapCanvas.kt              经纬度网格 + 点
     MainActivity.kt              权限 + 两个 Tab
-  app/src/test/java/...          纯 JVM 单测
+  app/src/test/java/...          纯 JVM 单测（35 项）
 ```
 
 ## 怎么跑
@@ -93,7 +93,7 @@ gradlew.bat installDebug      :: 装到已连的手机
 
 ## 还没做的
 
-- **发送侧**（取本机坐标 → 组帧 → 写 BLE）：另一位队友负责，合并点在 `protocol/` 包；
+- **发送侧**（取本机坐标 → 组帧 → 写 BLE）：另一位队友负责，合并点是 `protocol/Submission.kt`；
 - 断线自动重连；
 - 落盘成 v1 JSONL；
 - 离线地图瓦片；
