@@ -129,7 +129,7 @@ private fun Placeholder() {
     Column(Modifier.padding(24.dp)) {
         Text("发送界面还没接。", fontWeight = FontWeight.Bold)
         Text(
-            "按分工，取本机坐标并写进节点由另一位负责；两边共用 protocol/FrameCodec，" +
+            "按分工，取本机坐标并写进节点由另一位负责；两边共用 protocol/ 包（V1 帧编解码），" +
                 "合并时把这个 Tab 换成 SendScreen 就行。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -60,8 +60,8 @@ class BleClient(private val context: Context) {
     val peers: StateFlow<List<Peer>> = _peers
 
     /** 收到的原始文本块（还没按 \n 切）。用 SharedFlow，避免连续两条被覆盖。 */
-    private val _incoming = MutableSharedFlow<String>(extraBufferCapacity = 64)
-    val incoming: SharedFlow<String> = _incoming
+    private val _incoming = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
+    val incoming: SharedFlow<ByteArray> = _incoming
 
     private val _warnings = MutableStateFlow<List<String>>(emptyList())
     val warnings: StateFlow<List<String>> = _warnings
@@ -193,7 +193,7 @@ class BleClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
         ) {
-            _incoming.tryEmit(String(value, Charsets.UTF_8))
+            _incoming.tryEmit(value)
         }
 
         @Deprecated("Android 12 及以下走这个重载")
@@ -203,7 +203,7 @@ class BleClient(private val context: Context) {
         ) {
             @Suppress("DEPRECATION")
             val value = characteristic.value ?: return
-            _incoming.tryEmit(String(value, Charsets.UTF_8))
+            _incoming.tryEmit(value)
         }
 
         override fun onCharacteristicWrite(
@@ -233,16 +233,20 @@ class BleClient(private val context: Context) {
 
     // ---------------- 发 ----------------
 
-    /** 发送一行（自动补 `\n`）。返回是否成功提交给 GATT。 */
-    fun writeLine(line: String): Boolean {
+    /** 发送一个 V1 帧（已编码的字节，不加任何换行）。返回是否成功提交给 GATT。 */
+    fun writeFrame(frame: com.mobiweave.phone.protocol.MwFrame): Boolean =
+        writeBytes(com.mobiweave.phone.protocol.MwFrameCodec.encode(frame))
+
+    /** 发送原始字节。一个 V1 帧最长 168 字节，可能超过单次写入上限。
+     *  本阶段**不自动分片**：超过就拒绝并告警，由上层决定是拆帧还是提 MTU。 */
+    fun writeBytes(payload: ByteArray): Boolean {
         val characteristic = rxChar ?: run {
             warn("没有 RX 特征，发不出去")
             return false
         }
         val g = gatt ?: return false
-        val payload = (line.trimEnd('\n') + "\n").toByteArray(Charsets.UTF_8)
         if (payload.size > mtu - 3) {
-            warn("一帧 ${payload.size} 字节超过 MTU($mtu)-3，会被截断")
+            warn("一帧 ${payload.size} 字节超过 MTU($mtu)-3，协议本阶段不自动分片，已拒发")
             return false
         }
         // 注意：API 33 的 writeCharacteristic(char, byte[], int) 返回的是状态码 Int，

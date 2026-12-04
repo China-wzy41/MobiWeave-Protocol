@@ -19,91 +19,71 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
-import com.mobiweave.phone.protocol.MarkFrame
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 简易地图：画经纬度网格 + 节点点 + 标签。
+ * 简易地图：经纬度网格 + 节点点 + 标签。
  *
- * 刻意**不用在线瓦片**：徒步场景没有网络，用真地图瓦片反而演示时会白屏。
- * 以后要接离线瓦片，只换这一个文件，别的地方不用动。
+ * 刻意**不用在线瓦片**：徒步场景没有网络，真地图瓦片反而是演示时白屏的来源。
+ * 以后要接离线瓦片，只换这一个文件。
  */
 @Composable
 fun MapCanvas(
     positions: List<PeerPosition>,
-    marks: List<MarkFrame>,
     now: Long,
     modifier: Modifier = Modifier,
 ) {
-    val empty = positions.isEmpty() && marks.isEmpty()
-
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(320.dp)
+            .height(300.dp)
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(8.dp)) {
             drawGrid()
-            if (empty) return@Canvas
+            if (positions.isEmpty()) return@Canvas
 
-            // 先把所有点换算成「度」，再按 cos(lat) 修正经度方向的长度，避免地图被拉扁
-            val allLat = positions.map { it.lat } + marks.map { it.lat }
-            val allLon = positions.map { it.lon } + marks.map { it.lon }
+            val allLat = positions.map { it.lat }
+            val allLon = positions.map { it.lon }
             val centerLat = allLat.average()
             val lonScale = max(0.15, cos(Math.toRadians(centerLat)))
 
-            var minX = allLon.min() * lonScale
-            var maxX = allLon.max() * lonScale
-            var minY = allLat.min()
-            var maxY = allLat.max()
-
-            // 只有一个点时给它一个默认视野（约 400 m），否则会除以 0
-            val minSpan = 0.004
-            val spanX = max(maxX - minX, minSpan)
-            val spanY = max(maxY - minY, minSpan)
-            val cx = (minX + maxX) / 2
-            val cy = (minY + maxY) / 2
-            minX = cx - spanX / 2; maxX = cx + spanX / 2
-            minY = cy - spanY / 2; maxY = cy + spanY / 2
+            val minSpan = 0.004 // 约 400 m，只有一个点时给个默认视野
+            val xs = allLon.map { it * lonScale }
+            val cx = (xs.min() + xs.max()) / 2
+            val cy = (allLat.min() + allLat.max()) / 2
+            val spanX = max(xs.max() - xs.min(), minSpan)
+            val spanY = max(allLat.max() - allLat.min(), minSpan)
 
             fun toOffset(lat: Double, lon: Double): Offset {
-                val x = ((lon * lonScale - minX) / (maxX - minX)).toFloat()
-                val y = ((lat - minY) / (maxY - minY)).toFloat()
+                val x = ((lon * lonScale - (cx - spanX / 2)) / spanX).toFloat()
+                val y = ((lat - (cy - spanY / 2)) / spanY).toFloat()
                 return Offset(size.width * x, size.height * (1f - y))
             }
 
-            // 集合点：紫色三角
-            for (mark in marks) {
-                val p = toOffset(mark.lat, mark.lon)
-                drawCircle(Color(0xFFB98CFF), radius = 7f, center = p)
-                drawLabel(p + Offset(10f, -10f), "◆ ${mark.label ?: "集合点"}", Color(0xFFB98CFF))
-            }
-
-            // 节点：按新鲜度上色
             for (pos in positions) {
                 val p = toOffset(pos.lat, pos.lon)
-                val color = when (pos.freshness(now)) {
-                    Freshness.FRESH -> Color(0xFF4ADE80)
-                    Freshness.STALE -> Color(0xFFFBBF24)
-                    Freshness.EXPIRED -> Color(0xFF6B7280)
+                val color = when (pos.state(now)) {
+                    PositionState.FRESH -> Color(0xFF4ADE80)
+                    PositionState.STALE -> Color(0xFFFBBF24)
+                    PositionState.EXPIRED -> Color(0xFF6B7280)
                 }
                 drawCircle(Color(0x334ADE80), radius = 18f, center = p)
                 drawCircle(color, radius = 8f, center = p)
-                val tag = when (pos.freshness(now)) {
-                    Freshness.FRESH -> ""
-                    Freshness.STALE -> "（${pos.ageMs(now) / 1000}s 未更新）"
-                    Freshness.EXPIRED -> "（已过期）"
+                val tag = when (pos.state(now)) {
+                    PositionState.FRESH -> ""
+                    PositionState.STALE -> "（未更新）"
+                    PositionState.EXPIRED -> "（历史位置）"
                 }
-                drawLabel(p + Offset(12f, -12f), "节点 ${pos.src}$tag", color)
+                drawLabel(p + Offset(12f, -12f), "节点 ${pos.sourceId}$tag", color)
             }
         }
 
-        if (empty) {
+        if (positions.isEmpty()) {
             Text(
-                "还没有坐标。先连上节点，或点「注入测试坐标」。",
+                "还没有位置。连上节点，或点「注入测试帧」。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.Center).padding(16.dp),
@@ -143,7 +123,7 @@ private fun DrawScope.drawLabel(at: Offset, text: String, color: Color) {
     }
     drawContext.canvas.nativeCanvas.drawText(
         text,
-        min(at.x, size.width - 170f),
+        min(at.x, size.width - 200f),
         min(max(at.y, 24f), size.height - 6f),
         paint,
     )

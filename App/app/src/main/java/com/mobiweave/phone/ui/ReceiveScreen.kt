@@ -9,10 +9,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -24,11 +23,22 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mobiweave.phone.ble.BleClient
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val GREEN = Color(0xFF4ADE80)
+private val AMBER = Color(0xFFFBBF24)
+private val GREY = Color(0xFF9CA3AF)
+private val RED = Color(0xFFF87171)
+
+private val hhmmss = SimpleDateFormat("HH:mm:ss", Locale.CHINA)
 
 /**
- * 接收界面：连接 → 显示坐标 → 显示原始日志。
- *
- * 文案上刻意区分：收到 BLE 数据只叫「节点收到了」，不叫「送达」。
+ * 接收界面。文案三条硬规则：
+ * 1. 采样时间是**推算**的（协议没有绝对时钟，只有 age_ms）；
+ * 2. 超过 lifetime_ms 的是**历史位置**，不能当当前有效；
+ * 3. 收到 ACK 只叫「节点收到了」，不叫送达。
  */
 @Composable
 fun ReceiveScreen(
@@ -74,36 +84,36 @@ fun ReceiveScreen(
             }
         }
 
-        item { MapCanvas(state.positions, state.marks, state.now) }
+        item { MapCanvas(state.positions, state.now) }
 
         item {
             Card {
                 Column(Modifier.padding(12.dp)) {
-                    Text("节点位置", fontWeight = FontWeight.Bold)
+                    Text("位置", fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     if (state.positions.isEmpty()) {
                         Text(
-                            "还没有收到坐标",
+                            "还没有收到位置（payload_type = 2，8 字节）",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     state.positions.forEach { pos ->
-                        val fresh = pos.freshness(state.now)
-                        val color = when (fresh) {
-                            Freshness.FRESH -> Color(0xFF4ADE80)
-                            Freshness.STALE -> Color(0xFFFBBF24)
-                            Freshness.EXPIRED -> Color(0xFF9CA3AF)
+                        val st = pos.state(state.now)
+                        val color = when (st) {
+                            PositionState.FRESH -> GREEN
+                            PositionState.STALE -> AMBER
+                            PositionState.EXPIRED -> GREY
                         }
-                        Column(Modifier.padding(vertical = 4.dp)) {
+                        Column(Modifier.padding(vertical = 6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("节点 ${pos.src}", fontWeight = FontWeight.SemiBold, color = color)
+                                Text("节点 ${pos.sourceId}", fontWeight = FontWeight.SemiBold, color = color)
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    when (fresh) {
-                                        Freshness.FRESH -> "刚刚"
-                                        Freshness.STALE -> "${pos.ageMs(state.now) / 1000} 秒前"
-                                        Freshness.EXPIRED -> "已过期 ${pos.ageMs(state.now) / 1000} 秒"
+                                    when (st) {
+                                        PositionState.FRESH -> "有效"
+                                        PositionState.STALE -> "未更新 ${(state.now - pos.receivedAt) / 1000}s"
+                                        PositionState.EXPIRED -> "历史位置"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = color,
@@ -116,16 +126,28 @@ fun ReceiveScreen(
                             )
                             Text(
                                 buildString {
-                                    append(pos.acc?.let { "精度 ±${it}m" } ?: "精度未知")
-                                    append("   来源 ")
-                                    append(pos.fix ?: "未标注")
-                                    append("   ${pos.samples} 次")
+                                    val sample = pos.sampleAt
+                                    append("采样 ")
+                                    append(if (sample != null) hhmmss.format(Date(sample)) + "（推算）" else "未知")
+                                    append("   ")
+                                    append(
+                                        if (pos.lifetimeMs > 0) {
+                                            "有效期 ${pos.lifetimeMs / 1000}s，已过 ${pos.ageSinceSampleMs(state.now) / 1000}s"
+                                        } else {
+                                            "未声明有效期"
+                                        },
+                                    )
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Text(
+                                "跳数 ${pos.hopCount}/${pos.hopLimit}   经由节点 ${pos.viaSender}   ${pos.samples} 次更新",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        Divider()
+                        HorizontalDivider()
                     }
                 }
             }
@@ -137,7 +159,32 @@ fun ReceiveScreen(
                     Column(Modifier.padding(12.dp)) {
                         Text("短文字", fontWeight = FontWeight.Bold)
                         state.texts.takeLast(10).reversed().forEach {
-                            Text("节点 ${it.src}：${it.text}", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "[${hhmmss.format(Date(it.receivedAt))}] 节点 ${it.sourceId}：${it.text}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.acks.isNotEmpty()) {
+            item {
+                Card {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("本跳确认", fontWeight = FontWeight.Bold)
+                        Text(
+                            "只代表节点收到了这一帧，不是对方收到",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        state.acks.takeLast(8).reversed().forEach {
+                            Text(
+                                "${hhmmss.format(Date(it.receivedAt))}  ${it.messageId}  ${it.status.text}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
                         }
                     }
                 }
@@ -150,9 +197,9 @@ fun ReceiveScreen(
                     Column(Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "问题行（${state.problems.size}）",
+                                "问题（${state.problems.size}）",
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFBBF24),
+                                color = AMBER,
                                 modifier = Modifier.weight(1f),
                             )
                             OutlinedButton(onClick = onClearProblems) { Text("清空") }
@@ -173,8 +220,8 @@ fun ReceiveScreen(
                     state.log.takeLast(40).forEach { line ->
                         val color = when (line.level) {
                             LogLine.Level.INFO -> MaterialTheme.colorScheme.onSurface
-                            LogLine.Level.WARN -> Color(0xFFFBBF24)
-                            LogLine.Level.ERROR -> Color(0xFFF87171)
+                            LogLine.Level.WARN -> AMBER
+                            LogLine.Level.ERROR -> RED
                         }
                         Text(
                             line.text,
@@ -203,9 +250,9 @@ private fun ConnectionCard(
             val (label, color) = when (val s = state.ble) {
                 is BleClient.State.Idle -> "未连接" to MaterialTheme.colorScheme.onSurfaceVariant
                 is BleClient.State.Scanning -> "正在扫描…" to Color(0xFF60A5FA)
-                is BleClient.State.Connecting -> "连接中 ${s.address}" to Color(0xFFFBBF24)
-                is BleClient.State.Connected -> "已连接 ${s.address} · MTU ${s.mtu}" to Color(0xFF4ADE80)
-                is BleClient.State.Failed -> "失败：${s.reason}" to Color(0xFFF87171)
+                is BleClient.State.Connecting -> "连接中 ${s.address}" to AMBER
+                is BleClient.State.Connected -> "已连接 ${s.address} · MTU ${s.mtu}" to GREEN
+                is BleClient.State.Failed -> "失败：${s.reason}" to RED
             }
             Text(label, color = color, fontWeight = FontWeight.Bold)
 
@@ -218,12 +265,13 @@ private fun ConnectionCard(
                 } else {
                     Button(onClick = onScan) { Text("扫描设备") }
                 }
-                OutlinedButton(onClick = onInjectDemo) { Text("注入测试坐标") }
+                OutlinedButton(onClick = onInjectDemo) { Text("注入测试帧") }
             }
 
             Spacer(Modifier.height(8.dp))
             Text(
-                "收到帧 ${state.receivedFrames} · 坏行 ${state.badLines}",
+                "有效帧 ${state.framesOk} · 坏帧 ${state.framesBad} · 丢字节 ${state.droppedBytes}" +
+                    if (state.pendingBytes > 0) " · 半帧待续 ${state.pendingBytes}B" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
