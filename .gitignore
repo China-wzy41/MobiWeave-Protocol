@@ -1,5 +1,6 @@
-# Python
+# Python 缓存
 __pycache__/
+*.pyc
 *.py[cod]
 *.pyo
 
