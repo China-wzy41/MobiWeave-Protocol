@@ -1,5 +1,7 @@
 # MobiWeave RelyV1.6
 
+仓库里要编译并烧录的目录是 [Firmware/nodes/MobiWeaveRelay](../../nodes/MobiWeaveRelay/)。本文件夹是 RelyV1.6 的版本快照，里面仍保留当时的草图副本。下面的板型和 `MW_NODE_ID` 对这两处源码相同。三份 NVS 转储 `backups/*.bin` 没有放进仓库，校验清单里也没有它们。这一版尚未在实板上烧录或测试。
+
 归档编号 RelyV1.6，内部固件标记 `firmware=1.1.1-phoneframe`。无线仍是 V1 DATA/ACK，CRC、地址、UUID、132 字节载荷上限不变。这一版改的是手机和节点之间的 BLE 字节：手机可以写入一条完整 V1 DATA 提交帧，节点通知手机的也是一条完整 V1 帧。默认链路为 **手机 A ↔ A(1) ↔ C(2) ↔ B(3) ↔ 手机 B**。
 
 本包按源码交付。请在 Arduino 中打开 `Firmware/nodes/MobiWeaveRelay`，按板设置节点号后编译并上传。

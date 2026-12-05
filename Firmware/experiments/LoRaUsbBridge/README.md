@@ -6,7 +6,7 @@
 
 ## 烧录菜单
 
-开发板选 ESP32S3 Dev Module。已保存的 `初次连接测试` 注释写的是 USB CDC On Boot disabled。若烧那份程序时菜单没改过，本桥同样选 Disabled，并继续用当时能看到 AT 菜单的那个口。当时具体是哪一个 USB 座没有单独核实，不要因此改口。
+开发板选 ESP32S3 Dev Module。已保存的 [初次连接测试](../first-connection/README.md) 注释写的是 USB CDC On Boot disabled。若烧那份程序时菜单没改过，本桥同样选 Disabled，并继续用当时能看到 AT 菜单的那个口。当时具体是哪一个 USB 座没有单独核实，不要因此改口。
 
 - 板载 USB 转串口（UART0）那个口：USB CDC On Boot 选 **Disabled**。这时 `Serial` 是 `HardwareSerial`（UART0）。
 - 原生 USB 口：USB CDC On Boot 选 **Enabled**。USB Mode 为 Hardware CDC and JTAG 时 `Serial` 是 `HWCDC`；为 USB-OTG (TinyUSB) 时 `Serial` 是 `USBCDC`。口和菜单要配套，否则监视器没有字节。

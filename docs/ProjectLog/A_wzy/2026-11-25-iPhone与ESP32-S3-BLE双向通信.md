@@ -42,7 +42,7 @@
 | RX 特征 | `6E400002-B5A3-F393-E0A9-E50E24DCCA9E` | 手机 Write → ESP32；RX 是从板子的角度命名 |
 | TX 特征 | `6E400003-B5A3-F393-E0A9-E50E24DCCA9E` | ESP32 Notify → 手机；TX 是从板子的角度命名 |
 
-ESP32-S3 使用 BLE，不能直接套用普通 ESP32 的 `BluetoothSerial` 经典蓝牙串口教程。[乐鑫说明](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/bluetooth.html)。仓库原有 [初次连接测试](../../../Firmware/初次连接测试/README.md) 是 LoRa AT 菜单程序，不具备本轮手机 BLE 收发功能。
+ESP32-S3 使用 BLE，不能直接套用普通 ESP32 的 `BluetoothSerial` 经典蓝牙串口教程。[乐鑫说明](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/bluetooth.html)。仓库原有 [初次连接测试](../../../Firmware/experiments/first-connection/README.md) 是 LoRa AT 菜单程序，不具备本轮手机 BLE 收发功能。
 
 **GATT 与页面中的服务**
 

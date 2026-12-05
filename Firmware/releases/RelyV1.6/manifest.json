@@ -104,23 +104,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 8981,
-      "sha256": "a05856be51e5863d4f77fd62a79f0310f68fe5ad0cb2d249732ce4d3db227494"
-    },
-    {
-      "path": "backups/A-COM10-20261204-203109-143-boot-nvs.bin",
-      "bytes": 65536,
-      "sha256": "0a2458b48b2013638640a602c9426538b6d864308948141d59e44ab2b084e504"
-    },
-    {
-      "path": "backups/B-COM11-20261204-203230-499-boot-nvs.bin",
-      "bytes": 65536,
-      "sha256": "4787adb313cb521061d160abc94bf5da881da35b2cef7788de85af5089bde7de"
-    },
-    {
-      "path": "backups/C-COM13-20261204-202935-477-boot-nvs.bin",
-      "bytes": 65536,
-      "sha256": "7a4a1b778ca4492120b7ed46e4d0150bbe1cd4aa608b85424e1c40b2813bc351"
+      "bytes": 9360,
+      "sha256": "acf0f5e595007a64e13f09d03833e136251d8f0d384f0f3797971fa3869a6493"
     },
     {
       "path": "docs/protocol/log-v1.md",
