@@ -1,0 +1,296 @@
+package com.mobiweave.phone.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mobiweave.phone.ble.BleClient
+import com.mobiweave.phone.protocol.AckStatus
+import com.mobiweave.phone.protocol.GeoPosition
+import com.mobiweave.phone.protocol.MessageId
+import com.mobiweave.phone.protocol.MwFrame
+import com.mobiweave.phone.protocol.MwFrameAssembler
+import com.mobiweave.phone.protocol.MwFrameCodec
+import com.mobiweave.phone.protocol.MwSpec
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 一条位置。**采样时间是推算的**：协议里没有绝对时钟，只有发送时的 age_ms，
+ * 所以 采样时刻 ≈ 收到时刻 − age_ms − 本帧在空中的时间（未知）。界面必须标"推算"。
+ */
+data class PeerPosition(
+    val sourceId: Int,
+    val lat: Double,
+    val lon: Double,
+    val receivedAt: Long,
+    val ageMs: Long,
+    val lifetimeMs: Long,
+    val priority: Int,
+    val hopCount: Int,
+    val hopLimit: Int,
+    val viaSender: Int,
+    val samples: Int,
+) {
+    /** 推算的采样时刻；age_ms 缺失（0）时无法推算。 */
+    val sampleAt: Long? get() = if (ageMs > 0) receivedAt - ageMs else null
+
+    fun ageSinceSampleMs(now: Long): Long = (now - (sampleAt ?: receivedAt)).coerceAtLeast(0)
+
+    /** 按协议 lifetime_ms 判断是不是已经是历史位置。lifetime 为 0 表示未声明有效期。 */
+    fun expired(now: Long): Boolean = lifetimeMs > 0 && ageSinceSampleMs(now) > lifetimeMs
+
+    fun stale(now: Long): Boolean = (now - receivedAt) > STALE_AFTER_MS
+
+    fun state(now: Long): PositionState = when {
+        expired(now) -> PositionState.EXPIRED
+        stale(now) -> PositionState.STALE
+        else -> PositionState.FRESH
+    }
+
+    companion object {
+        /** 超过这个时间没收到更新就标"未更新"（不是过期——过期看 lifetime_ms）。 */
+        const val STALE_AFTER_MS = 30_000L
+    }
+}
+
+enum class PositionState { FRESH, STALE, EXPIRED }
+
+data class TextMessage(
+    val sourceId: Int,
+    val destinationId: Int,
+    val messageId: MessageId,
+    val text: String,
+    val receivedAt: Long,
+    val hopCount: Int,
+)
+
+data class AckRecord(
+    val senderId: Int,
+    val messageId: MessageId,
+    val status: AckStatus,
+    val receivedAt: Long,
+)
+
+data class LogLine(val level: Level, val text: String) {
+    enum class Level { INFO, WARN, ERROR }
+}
+
+data class UiState(
+    val ble: BleClient.State = BleClient.State.Idle,
+    val peersFound: List<BleClient.Peer> = emptyList(),
+    val positions: List<PeerPosition> = emptyList(),
+    val texts: List<TextMessage> = emptyList(),
+    val acks: List<AckRecord> = emptyList(),
+    val log: List<LogLine> = emptyList(),
+    val problems: List<String> = emptyList(),
+    val now: Long = System.currentTimeMillis(),
+    val framesOk: Int = 0,
+    val framesBad: Int = 0,
+    val droppedBytes: Int = 0,
+    val pendingBytes: Int = 0,
+    val showAllDevices: Boolean = false,
+)
+
+/**
+ * 接收界面的大脑：BLE 字节 → V1 帧 → 状态。
+ *
+ * 只做「本跳收到」这一层：收到 ACK 也只代表节点收下了，不叫送达。
+ */
+class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val ble = BleClient(app)
+    private val assembler = MwFrameAssembler()
+
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state
+
+    private val positions = LinkedHashMap<Int, PeerPosition>()
+    private val texts = ArrayList<TextMessage>()
+    private val acks = ArrayList<AckRecord>()
+    private val log = ArrayDeque<LogLine>()
+    private val problems = ArrayDeque<String>()
+
+    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.CHINA)
+
+    init {
+        viewModelScope.launch {
+            ble.state.collect { s ->
+                _state.value = _state.value.copy(ble = s)
+                when (s) {
+                    is BleClient.State.Connecting -> addLog(LogLine.Level.INFO, "正在连接 ${s.address}")
+                    is BleClient.State.Connected -> addLog(LogLine.Level.INFO, "已连接，MTU=${s.mtu}")
+                    is BleClient.State.Failed -> addLog(LogLine.Level.ERROR, s.reason)
+                    else -> Unit
+                }
+            }
+        }
+        viewModelScope.launch {
+            ble.peers.collect { list -> _state.value = _state.value.copy(peersFound = list) }
+        }
+        viewModelScope.launch {
+            ble.warnings.collect { list -> list.lastOrNull()?.let { addLog(LogLine.Level.WARN, it) } }
+        }
+        viewModelScope.launch {
+            ble.incoming.collect { chunk ->
+                val batch = assembler.feed(chunk)
+                batch.frames.forEach(::handleFrame)
+                batch.errors.forEach { addProblem(it) }
+                _state.value = _state.value.copy(
+                    framesBad = assembler.badFrameCount(),
+                    droppedBytes = assembler.droppedByteCount(),
+                    pendingBytes = assembler.pendingBytes(),
+                )
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(1_000)
+                _state.value = _state.value.copy(now = System.currentTimeMillis())
+            }
+        }
+    }
+
+    // ---------------- 对外动作 ----------------
+
+    fun startScan() = ble.startScan()
+
+    /** 调试用：把附近所有 BLE 设备都列出来（默认只列自己的节点）。 */
+    fun setShowAllDevices(value: Boolean) {
+        ble.showAllDevices = value
+        _state.value = _state.value.copy(showAllDevices = value)
+    }
+
+    fun stopScan() = ble.stopScan()
+
+    fun connect(address: String) = ble.connect(address)
+
+    fun disconnect() {
+        ble.disconnect()
+        assembler.reset()
+    }
+
+    fun clearProblems() {
+        problems.clear()
+        _state.value = _state.value.copy(problems = emptyList())
+    }
+
+    /** 造一条协议合法的 DATA 帧（位置）喂给解析器，用来在没有板子时验界面。 */
+    fun injectDemo() {
+        val n = _state.value.framesOk % 5
+        val frame = MwFrame.Data(
+            senderId = 1,
+            receiverId = 2,
+            sourceId = 1 + n % 3,
+            destinationId = 2,
+            messageId = MessageId(1 + n % 3, 7, 100L + n),
+            priority = 2,
+            ageMs = 1_500,
+            lifetimeMs = 300_000,
+            hopCount = 1,
+            hopLimit = 6,
+            payloadType = MwSpec.PAYLOAD_POSITION,
+            payload = com.mobiweave.phone.protocol.PositionPayload.encode(
+                GeoPosition(30.2741 + 0.0004 * n, 120.1551 + 0.0006 * n),
+            ),
+        )
+        val bytes = MwFrameCodec.encode(frame)
+        val batch = assembler.feed(bytes)
+        batch.frames.forEach(::handleFrame)
+        addLog(LogLine.Level.INFO, "注入一帧测试位置（${bytes.size} 字节）")
+    }
+
+    // ---------------- 内部 ----------------
+
+    private fun handleFrame(frame: MwFrame) {
+        val now = System.currentTimeMillis()
+        when (frame) {
+            is MwFrame.Data -> handleData(frame, now)
+            is MwFrame.Ack -> {
+                acks.add(AckRecord(frame.senderId, frame.messageId, frame.status, now))
+                if (acks.size > 30) acks.removeAt(0)
+                addLog(
+                    LogLine.Level.INFO,
+                    "ACK ${frame.status.text} ← 节点${frame.senderId}（消息 ${frame.messageId}）" +
+                        "—— 只代表本跳收到",
+                )
+            }
+        }
+        _state.value = _state.value.copy(
+            positions = positions.values.sortedBy { it.sourceId },
+            texts = texts.toList(),
+            acks = acks.toList(),
+            log = log.toList(),
+            problems = problems.toList(),
+            framesOk = _state.value.framesOk + 1,
+            now = now,
+        )
+    }
+
+    private fun handleData(frame: MwFrame.Data, now: Long) {
+        when (frame.payloadType) {
+            MwSpec.PAYLOAD_POSITION -> {
+                val pos = frame.payloadAsPosition()
+                if (pos == null) {
+                    addProblem("位置载荷不合法（长度 ${frame.payload.size} 字节，要求 8）：已拒收")
+                    return
+                }
+                val prev = positions[frame.sourceId]
+                positions[frame.sourceId] = PeerPosition(
+                    sourceId = frame.sourceId,
+                    lat = pos.lat,
+                    lon = pos.lon,
+                    receivedAt = now,
+                    ageMs = frame.ageMs,
+                    lifetimeMs = frame.lifetimeMs,
+                    priority = frame.priority,
+                    hopCount = frame.hopCount,
+                    hopLimit = frame.hopLimit,
+                    viaSender = frame.senderId,
+                    samples = (prev?.samples ?: 0) + 1,
+                )
+                addLog(
+                    LogLine.Level.INFO,
+                    "节点${frame.sourceId} 位置 %.6f, %.6f（age %d ms，%d 跳）".format(
+                        pos.lat, pos.lon, frame.ageMs, frame.hopCount,
+                    ),
+                )
+            }
+            MwSpec.PAYLOAD_TEXT -> {
+                val text = frame.payloadAsText() ?: return
+                if (!isValidUtf8(frame.payload)) {
+                    addProblem("文字载荷不是合法 UTF-8：已拒收")
+                    return
+                }
+                texts.add(TextMessage(frame.sourceId, frame.destinationId, frame.messageId, text, now, frame.hopCount))
+                if (texts.size > 50) texts.removeAt(0)
+                addLog(LogLine.Level.INFO, "节点${frame.sourceId} 文字：$text")
+            }
+            else -> {
+                addProblem("载荷类型 ${frame.payloadType} 未定义（自己拟的 1/2 之外的都拒绝）")
+            }
+        }
+    }
+
+    private fun isValidUtf8(bytes: ByteArray): Boolean = try {
+        String(bytes, Charsets.UTF_8).toByteArray(Charsets.UTF_8).contentEquals(bytes)
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun addLog(level: LogLine.Level, text: String) {
+        log.addLast(LogLine(level, text))
+        while (log.size > 200) log.removeFirst()
+        _state.value = _state.value.copy(log = log.toList())
+    }
+
+    private fun addProblem(text: String) {
+        problems.addLast("[${timeFmt.format(Date())}] $text")
+        while (problems.size > 100) problems.removeFirst()
+        _state.value = _state.value.copy(problems = problems.toList())
+    }
+}

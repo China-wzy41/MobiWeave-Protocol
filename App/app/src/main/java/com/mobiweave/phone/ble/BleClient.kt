@@ -1,0 +1,278 @@
+package com.mobiweave.phone.ble
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.os.Build
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.util.UUID
+
+/**
+ * BLE 客户端：扫描 → 连接 → 订阅 Notify → 收发。
+ *
+ * UUID 用的是 2026-11-25 A 验证过的那套 UART 服务（见 docs/ble-frame-v0.md）。
+ * 这里**只管字节进出**，不解析协议——解析在 protocol/FrameCodec，界面在 ui/。
+ */
+@SuppressLint("MissingPermission")
+class BleClient(private val context: Context) {
+
+    companion object {
+        val SERVICE_UUID: UUID = UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
+        val RX_UUID: UUID = UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E") // 手机 → 节点
+        val TX_UUID: UUID = UUID.fromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E") // 节点 → 手机
+        val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
+        const val REQUESTED_MTU = 247
+
+        /** 板子的广播名各家不同：A 那边看到的是 "UART Service"，自己烧的可能是 node-1 / ESP32-S3。 */
+        private val NAME_HINTS = listOf("uart", "mobi", "node", "esp", "lora")  // 已弃用，改用 DeviceFilter
+    }
+
+    data class Peer(val name: String?, val address: String, val rssi: Int)
+
+    sealed interface State {
+        data object Idle : State
+        data object Scanning : State
+        data class Connecting(val address: String) : State
+        data class Connected(val address: String, val mtu: Int) : State
+        data class Failed(val reason: String) : State
+    }
+
+    private val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    private val adapter: BluetoothAdapter? = manager?.adapter
+
+    private val _state = MutableStateFlow<State>(State.Idle)
+    val state: StateFlow<State> = _state
+
+    private val _peers = MutableStateFlow<List<Peer>>(emptyList())
+    val peers: StateFlow<List<Peer>> = _peers
+
+    /** 收到的原始文本块（还没按 \n 切）。用 SharedFlow，避免连续两条被覆盖。 */
+    private val _incoming = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
+    val incoming: SharedFlow<ByteArray> = _incoming
+
+    private val _warnings = MutableStateFlow<List<String>>(emptyList())
+    val warnings: StateFlow<List<String>> = _warnings
+
+    private var gatt: BluetoothGatt? = null
+    private var rxChar: BluetoothGattCharacteristic? = null
+    private var txChar: BluetoothGattCharacteristic? = null
+    private var scanning = false
+    private var mtu = 23
+
+    /** 调试开关：true 时把附近所有 BLE 设备都列出来；默认只列自己的节点。 */
+    var showAllDevices = false
+        set(value) {
+            field = value
+            if (value) _peers.value = emptyList()
+        }
+
+    val isBluetoothReady: Boolean
+        get() = adapter?.isEnabled == true
+
+    // ---------------- 扫描 ----------------
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val record = result.scanRecord
+            val name = record?.deviceName ?: result.device.name
+            // 默认只留自己的节点：带 UART 服务 UUID，或名字以 MobiWeave- 开头。
+            // 不能用「名字含 mobi」——会把共享单车 Mobike 全扫进来。
+            if (!showAllDevices &&
+                !DeviceFilter.isLikelyNode(name, record?.serviceUuids?.map { it.uuid })) return
+
+            val peer = Peer(name, result.device.address, result.rssi)
+            _peers.value = (_peers.value.filterNot { it.address == peer.address } + peer)
+                .sortedByDescending { it.rssi }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            scanning = false
+            _state.value = State.Failed("扫描失败，错误码 $errorCode")
+        }
+    }
+
+    fun startScan() {
+        val scanner = adapter?.bluetoothLeScanner ?: run {
+            _state.value = State.Failed("这台设备没有 BLE")
+            return
+        }
+        if (scanning) return
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .build()
+        _peers.value = emptyList()
+        _state.value = State.Scanning
+        // 不过滤地扫：有些固件广播里不带 128 位服务 UUID，靠名字在回调里筛
+        scanner.startScan(emptyList(), settings, scanCallback)
+        scanning = true
+    }
+
+    fun stopScan() {
+        if (!scanning) return
+        try {
+            adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+        } catch (_: Exception) {
+        }
+        scanning = false
+        if (_state.value is State.Scanning) _state.value = State.Idle
+    }
+
+    // ---------------- 连接 ----------------
+
+    fun connect(address: String) {
+        val device = adapter?.getRemoteDevice(address) ?: run {
+            _state.value = State.Failed("拿不到设备 $address")
+            return
+        }
+        stopScan()
+        _state.value = State.Connecting(address)
+        gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    fun disconnect() {
+        gatt?.disconnect()
+        gatt?.close()
+        gatt = null
+        rxChar = null
+        txChar = null
+        mtu = 23
+        _state.value = State.Idle
+    }
+
+    private val gattCallback = object : BluetoothGattCallback() {
+
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                _state.value = State.Failed("连接失败，状态码 $status")
+                g.close()
+                gatt = null
+                return
+            }
+            when (newState) {
+                BluetoothProfile.STATE_CONNECTED -> g.requestMtu(REQUESTED_MTU)
+                BluetoothProfile.STATE_DISCONNECTED -> {
+                    g.close()
+                    gatt = null
+                    _state.value = State.Idle
+                    warn("连接断开，需要重连")
+                }
+            }
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, status: Int) {
+            mtu = newMtu
+            // 不管 MTU 协商成多少都要继续发现服务，否则连上了也收不到数据
+            g.discoverServices()
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            val service = g.getService(SERVICE_UUID)
+            if (service == null) {
+                _state.value = State.Failed("这块设备没有 UART 服务（可能是别的固件）")
+                return
+            }
+            rxChar = service.getCharacteristic(RX_UUID)
+            txChar = service.getCharacteristic(TX_UUID)
+            val tx = txChar
+            if (tx == null) {
+                _state.value = State.Failed("没有 TX 特征，收不到数据")
+                return
+            }
+            if (rxChar == null) warn("没有 RX 特征，只能收不能发")
+            enableNotify(g, tx)
+            _state.value = State.Connected(g.device.address, mtu)
+        }
+
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+        ) {
+            _incoming.tryEmit(value)
+        }
+
+        @Deprecated("Android 12 及以下走这个重载")
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+        ) {
+            @Suppress("DEPRECATION")
+            val value = characteristic.value ?: return
+            _incoming.tryEmit(value)
+        }
+
+        override fun onCharacteristicWrite(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int,
+        ) {
+            if (status != BluetoothGatt.GATT_SUCCESS) warn("写入失败，状态码 $status")
+        }
+    }
+
+    private fun enableNotify(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+        g.setCharacteristicNotification(characteristic, true)
+        val descriptor = characteristic.getDescriptor(CCCD_UUID) ?: run {
+            warn("没有 CCCD，订阅可能不稳")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            g.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+        } else {
+            @Suppress("DEPRECATION")
+            descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            @Suppress("DEPRECATION")
+            g.writeDescriptor(descriptor)
+        }
+    }
+
+    // ---------------- 发 ----------------
+
+    /** 发送一个 V1 帧（已编码的字节，不加任何换行）。返回是否成功提交给 GATT。 */
+    fun writeFrame(frame: com.mobiweave.phone.protocol.MwFrame): Boolean =
+        writeBytes(com.mobiweave.phone.protocol.MwFrameCodec.encode(frame))
+
+    /** 发送原始字节。一个 V1 帧最长 168 字节，可能超过单次写入上限。
+     *  本阶段**不自动分片**：超过就拒绝并告警，由上层决定是拆帧还是提 MTU。 */
+    fun writeBytes(payload: ByteArray): Boolean {
+        val characteristic = rxChar ?: run {
+            warn("没有 RX 特征，发不出去")
+            return false
+        }
+        val g = gatt ?: return false
+        if (payload.size > mtu - 3) {
+            warn("一帧 ${payload.size} 字节超过 MTU($mtu)-3，协议本阶段不自动分片，已拒发")
+            return false
+        }
+        // 注意：API 33 的 writeCharacteristic(char, byte[], int) 返回的是状态码 Int，
+        // 而老 API 返回 Boolean——两个分支必须各自转成 Boolean，否则 Kotlin 会推成公共父类型。
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            g.writeCharacteristic(characteristic, payload, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) ==
+                android.bluetooth.BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            @Suppress("DEPRECATION")
+            characteristic.value = payload
+            @Suppress("DEPRECATION")
+            g.writeCharacteristic(characteristic)
+        }
+    }
+
+    private fun warn(message: String) {
+        _warnings.value = (_warnings.value + message).takeLast(20)
+    }
+}

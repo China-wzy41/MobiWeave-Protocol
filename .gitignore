@@ -1,0 +1,17 @@
+# Python 缓存
+__pycache__/
+*.pyc
+*.py[cod]
+*.pyo
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 构建产物（PlatformIO / Arduino）
+.pio/
+build/
+*.bin
+*.elf
