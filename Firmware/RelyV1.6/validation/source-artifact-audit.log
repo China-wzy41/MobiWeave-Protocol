@@ -1,0 +1,3 @@
+PASS A-16MB: 12 .h/.cpp files match after removing Arduino line markers; sketch matches after removing generated declarations.
+PASS C-16MB: 12 .h/.cpp files match after removing Arduino line markers; sketch matches after removing generated declarations.
+PASS B-8MB: 12 .h/.cpp files match after removing Arduino line markers; sketch matches after removing generated declarations.

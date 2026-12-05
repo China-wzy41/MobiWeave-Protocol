@@ -1,0 +1,316 @@
+{
+  "archive": "RelyV1.6",
+  "firmware": "1.1.1-phoneframe",
+  "wire_version": 1,
+  "arduino_esp32": "3.3.4",
+  "images": "none-source-only",
+  "targets": [
+    {
+      "board": "A",
+      "node": 1,
+      "flash_mb": 16
+    },
+    {
+      "board": "C",
+      "node": 2,
+      "flash_mb": 16
+    },
+    {
+      "board": "B",
+      "node": 3,
+      "flash_mb": 8
+    }
+  ],
+  "files": [
+    {
+      "path": "Firmware/hardware/开发环境与烧录.md",
+      "bytes": 1219,
+      "sha256": "7249440cdef94ab379c9e3c3f6d6c84506030a7ac4e896ee672a4ef61a40d0fb"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/ConsoleInput.h",
+      "bytes": 960,
+      "sha256": "8d5fa9940ef5073b6941e819ab8514ac6b51bc7ff8897b406f9a912d21669f17"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/Diagnostics.cpp",
+      "bytes": 3617,
+      "sha256": "6875befde8baba8312ffb3fe1bcc1b3bbe90da27052b223664b96692ff8af904"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/Diagnostics.h",
+      "bytes": 580,
+      "sha256": "dc0bfd4b5466031765fce9ae1f579f2a2e019e3dd3c2fbe276e3e172f1b40e18"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/MobiWeaveRelay.ino",
+      "bytes": 15220,
+      "sha256": "798942efccf8b33c5d6553bb56d0f658d8e55606fe57f8d43ede6896b1ac5749"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/NetworkConfig.h",
+      "bytes": 1212,
+      "sha256": "7ee4fe813edc01625d19649cc227f8cdb471ee562a73da2c268eb391028a5172"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/PhoneUart.cpp",
+      "bytes": 12208,
+      "sha256": "e9716773ca4f50fc11de117ec12800189932bd0c1ceb4199c85fdbe2bc950783"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/PhoneUart.h",
+      "bytes": 623,
+      "sha256": "0695407920a05d3cfac292363c59b839616aeb514632dd22806aa3b6e71ce619"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/README.md",
+      "bytes": 1408,
+      "sha256": "fd5907c24cda6b76d0a564b4ef1cf9ebdfa739abbd0071118a60d5f75bdaab1c"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/RelayNode.cpp",
+      "bytes": 13294,
+      "sha256": "043cf8ea3227c78906b59269fc6245d992bd52a6c630f956dba9d0be45abab81"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/RelayNode.h",
+      "bytes": 3046,
+      "sha256": "afab2abb9ce0364ddddea08be9bc258450a69c0610e4c3ab02b2a48a7648edda"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/Routing.h",
+      "bytes": 2981,
+      "sha256": "27df516363a460424d234f7b4398e5fb69180cc12eaa7ce806441e34f17715de"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/TimingConfig.h",
+      "bytes": 1094,
+      "sha256": "fa88582c7ac29e348f35fd256e0794a4a826d978a268873994d7f21ee0c15a05"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/mw_wire.cpp",
+      "bytes": 10087,
+      "sha256": "eeec7e12e6dee781679f30ce2eca12b66a5ea486b857d8446f762a53aa9aa950"
+    },
+    {
+      "path": "Firmware/nodes/MobiWeaveRelay/mw_wire.h",
+      "bytes": 5163,
+      "sha256": "5d695a01d1f2ab0de6318fdca3a45c210a0df36ee73a81c3d5abf14d243ea0b7"
+    },
+    {
+      "path": "Firmware/tests/relay/test_relay.cpp",
+      "bytes": 27691,
+      "sha256": "31189579183c3a6913d7cb0e86cae229455362b18767e1d73ddafa8573b730d3"
+    },
+    {
+      "path": "README.md",
+      "bytes": 8981,
+      "sha256": "a05856be51e5863d4f77fd62a79f0310f68fe5ad0cb2d249732ce4d3db227494"
+    },
+    {
+      "path": "backups/A-COM10-20261204-203109-143-boot-nvs.bin",
+      "bytes": 65536,
+      "sha256": "0a2458b48b2013638640a602c9426538b6d864308948141d59e44ab2b084e504"
+    },
+    {
+      "path": "backups/B-COM11-20261204-203230-499-boot-nvs.bin",
+      "bytes": 65536,
+      "sha256": "4787adb313cb521061d160abc94bf5da881da35b2cef7788de85af5089bde7de"
+    },
+    {
+      "path": "backups/C-COM13-20261204-202935-477-boot-nvs.bin",
+      "bytes": 65536,
+      "sha256": "7a4a1b778ca4492120b7ed46e4d0150bbe1cd4aa608b85424e1c40b2813bc351"
+    },
+    {
+      "path": "docs/protocol/log-v1.md",
+      "bytes": 12642,
+      "sha256": "d01aceddfd73312ee90ed04dabb5e152a4812ec70402ac3fed31baade2ee5736"
+    },
+    {
+      "path": "docs/protocol/protocol-v1.md",
+      "bytes": 25462,
+      "sha256": "0acf9fe5162d29c5c8b2ff66fc9af457a611eace46a7303727b1066d986272b8"
+    },
+    {
+      "path": "docs/串口事件说明.md",
+      "bytes": 5863,
+      "sha256": "f0ab42e2b07c740dfbc0e4e9cbcd102454698dad4ab77eaaf4275f9dc8e7a859"
+    },
+    {
+      "path": "docs/变更说明.md",
+      "bytes": 4666,
+      "sha256": "b8b14297455030d2808a43f70068dce0b7837299200d9982a40b9699261f2486"
+    },
+    {
+      "path": "docs/测试步骤.md",
+      "bytes": 4262,
+      "sha256": "1cec98704d65a482ce803b53e95de8531bd8b1c0360d0e3aed346e691a2c54ea"
+    },
+    {
+      "path": "tools/build.ps1",
+      "bytes": 2535,
+      "sha256": "e8f92e7c1b07e89d21fe7fce62a9d01716c51c9612c694bb553d0baf17d17009"
+    },
+    {
+      "path": "tools/flash.ps1",
+      "bytes": 4848,
+      "sha256": "8430321028de479f5a1d1a52cfdd518eb2a65ecb08b92bfb76621275347c57e0"
+    },
+    {
+      "path": "tools/package-manifest.ps1",
+      "bytes": 1161,
+      "sha256": "729ed44c7923f7e3de81616f2663f93570937cfb91f4bd0281a79dcd0a2f9731"
+    },
+    {
+      "path": "tools/serial-monitor.ps1",
+      "bytes": 2005,
+      "sha256": "af1aabbe74c89c3d878ded64b76fd255fa3caa456d12ab7d11f576b2405dc46d"
+    },
+    {
+      "path": "tools/test-flash.ps1",
+      "bytes": 4933,
+      "sha256": "98691210336dd12b1d7dfc39c7a24362566e8a9fbd4623563c2a9dcc3b1b98cb"
+    },
+    {
+      "path": "tools/test.ps1",
+      "bytes": 1542,
+      "sha256": "d494ac63b95726e8db2f3dae120d14234a49ab1899ca4d1aadfc23a625ada5a8"
+    },
+    {
+      "path": "validation/binary-layout-audit.log",
+      "bytes": 367,
+      "sha256": "2d8a63d1805107527264b7c01c015086b2d3343089cde729a111fe8c56013e66"
+    },
+    {
+      "path": "validation/bootloader-info-A-16MB.log",
+      "bytes": 1159,
+      "sha256": "115fdcae1aa52deb8b666f8fbd9dc0248018b0463b09f1ebdbbcff9ebf4b4333"
+    },
+    {
+      "path": "validation/bootloader-info-B-8MB.log",
+      "bytes": 1158,
+      "sha256": "e1b3da2c102a3c94a5f41e0b44bd989be2fa24db730086df271145bef65e73b8"
+    },
+    {
+      "path": "validation/bootloader-info-C-16MB.log",
+      "bytes": 1159,
+      "sha256": "115fdcae1aa52deb8b666f8fbd9dc0248018b0463b09f1ebdbbcff9ebf4b4333"
+    },
+    {
+      "path": "validation/build-A-16MB.log",
+      "bytes": 21740,
+      "sha256": "b7319c0b6d36c74e75cb31a48db4b2be427dedd7ba23fe78aa7ce400ee6c3edd"
+    },
+    {
+      "path": "validation/build-B-8MB.log",
+      "bytes": 21740,
+      "sha256": "87e85a147bb3c658eda1e39af026b1d0a7b231b310bc2cbda16868402950408d"
+    },
+    {
+      "path": "validation/build-C-16MB.log",
+      "bytes": 211,
+      "sha256": "7a8061f09bd6cb8fb541012874fd2ac1cbd0558551ada9c182e9b52fd5b5fb45"
+    },
+    {
+      "path": "validation/build-options-A-16MB.json",
+      "bytes": 739,
+      "sha256": "b231d193d3835983bea864246becbb80c806011334d094647719ac37de3492a8"
+    },
+    {
+      "path": "validation/build-options-B-8MB.json",
+      "bytes": 738,
+      "sha256": "6c56b5d0d966d2e2f591eede2a534f967b800ba9a752e93c86b62c71c8d6c845"
+    },
+    {
+      "path": "validation/build-options-C-16MB.json",
+      "bytes": 739,
+      "sha256": "e6bef6bf7d59393215d84d79e2a3ba94c236af253087e589dee4e08566149085"
+    },
+    {
+      "path": "validation/flasher-tests.log",
+      "bytes": 416,
+      "sha256": "9691fc3944fdef77fe049cb7727eb36c764bda438ec60b41ef93788174861f37"
+    },
+    {
+      "path": "validation/host-compile.log",
+      "bytes": 261,
+      "sha256": "8566d4e51185ef5710015ed2e3476e249e1d7fbc544bfc7c5b1fe6afb8ad5467"
+    },
+    {
+      "path": "validation/host-tests-RelyV1.5.log",
+      "bytes": 1029,
+      "sha256": "df90bfefca12a400b403416fb93cdbcb9ca53b6857ea28eca386add28cfe952c"
+    },
+    {
+      "path": "validation/host-tests.log",
+      "bytes": 1062,
+      "sha256": "63091ee2576f28693e24f444d693abd52c8554d617229f973f1beb0e793bfdd5"
+    },
+    {
+      "path": "validation/image-info-A-16MB.log",
+      "bytes": 1539,
+      "sha256": "5dc2d5f57ab6c88cb4a3e9b03aaebe45e442096a98d2e0c3fbbb2588ffd35c0f"
+    },
+    {
+      "path": "validation/image-info-B-8MB.log",
+      "bytes": 1538,
+      "sha256": "2b2720d5c335c9b77a3d1f35daffc7de9f9c68031b9002f2a987258c5b4b741b"
+    },
+    {
+      "path": "validation/image-info-C-16MB.log",
+      "bytes": 1556,
+      "sha256": "2d2fc4da80a7ab35dac5fe794e23d2a9147ab5c13bc144b6644b919c5c49122a"
+    },
+    {
+      "path": "validation/simulation-collision-RelyV1.5.log",
+      "bytes": 4144,
+      "sha256": "ac3be56cae01a74474aa4a34dd75b583ad99c62b2583e8416a58398ad2e3c955"
+    },
+    {
+      "path": "validation/simulation-collision.log",
+      "bytes": 4736,
+      "sha256": "172b40fc9e99798ebb592552740943fd42c9eb0ca0fa974b8c9ffb6d91e9cf57"
+    },
+    {
+      "path": "validation/simulation-flow-RelyV1.5.log",
+      "bytes": 3822,
+      "sha256": "6018036c7183f7cd97b025185489632e6f775a5119883090c26bac49d3fb4121"
+    },
+    {
+      "path": "validation/simulation-flow.log",
+      "bytes": 6472,
+      "sha256": "e6979c737fb3fb906a13eab484dcdeffc78b110003692b5f56e85a0f27a7243d"
+    },
+    {
+      "path": "validation/source-artifact-audit.log",
+      "bytes": 383,
+      "sha256": "d806fef6eb8ae895dc44ddc46406ef7627c99befa707ad6d6dd0db37b9a7ba6b"
+    },
+    {
+      "path": "validation/windows-powershell-dry-run.log",
+      "bytes": 380,
+      "sha256": "3a6e8dd82202474c7e523e67d6c4c71dfe8fd041a1d180cbca19847afa0a4d39"
+    },
+    {
+      "path": "validation/windows-powershell-flasher-tests.log",
+      "bytes": 416,
+      "sha256": "9691fc3944fdef77fe049cb7727eb36c764bda438ec60b41ef93788174861f37"
+    },
+    {
+      "path": "validation/验证与审核记录.md",
+      "bytes": 8436,
+      "sha256": "2877b7871337aa3e422787521b54a17f2c4fc983ff4d49bb72b3eee054890edf"
+    },
+    {
+      "path": "先看这里.txt",
+      "bytes": 1739,
+      "sha256": "a57b548473a9c01a52d1a130324a0e66d1ee6e2415201d473f3485e5d3b2444d"
+    },
+    {
+      "path": "版本对照.txt",
+      "bytes": 1686,
+      "sha256": "ad8e8f80782461a5655e9f41ab863594f219f6a5e9f62838193298cb0248b512"
+    }
+  ]
+}

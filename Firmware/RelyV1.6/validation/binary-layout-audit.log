@@ -1,0 +1,3 @@
+PASS A-16MB: valid ESP32-S3 bootloader, 16MB header, application fits app0, partition hash matches original V1 C package.
+PASS C-16MB: valid ESP32-S3 bootloader, 16MB header, application fits app0, partition hash matches original V1 C package.
+PASS B-8MB: valid ESP32-S3 bootloader, 8MB header, application fits app0, partition hash matches original V1 C package.

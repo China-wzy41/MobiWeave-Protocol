@@ -1,0 +1,25 @@
+PASS V1 golden vectors and CRC
+PASS parser splits/chunks/embedded magic
+PASS parser corruption and idle recovery
+PASS 200000 seeded noise bytes
+PASS A-C-B and B-C-A with flow log
+PASS lost ACK on both hops
+PASS C unavailable and restored
+PASS B unavailable: no false end-to-end delivery
+PASS phone disconnect/subscribe/MTU/memory/recovery/expiry
+PASS active and retained capacity/backpressure/reclamation
+PASS invalid DATA and ID conflict
+PASS strict ACK matching
+PASS BUSY and EXPIRED ACK
+PASS expiry and 64-bit clock
+PASS UART failures/ACK overflow/coalescing/stale
+PASS priority and ACK-first scheduling
+PASS expiry while ACK waits in queue
+PASS source validation and identity
+PASS phone submit frame, plaintext and full-frame notify
+PASS console CRLF/overflow/timeout/backspace
+PASS extended static routes
+PASS simultaneous collision/backoff
+SIMULATION 1000 messages: A->B=500 B->A=500, C confirmations=1000, cache_high=60, busy=0
+PASS 1000 alternating bidirectional messages
+PASS 23/23 scenario groups; hardware/radio/BLE stack are simulated, not measured.

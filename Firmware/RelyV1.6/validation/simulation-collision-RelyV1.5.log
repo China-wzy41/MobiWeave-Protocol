@@ -1,0 +1,56 @@
+ms=0 node=1 event=MESSAGE_CREATED id=1/19/1 dst=3 link=0>0 hops=0/2 attempt=0
+ms=0 node=3 event=MESSAGE_CREATED id=3/19/1 dst=1 link=0>0 hops=0/2 attempt=0
+ms=0 node=1 event=DATA_TX id=1/19/1 dst=3 link=1>2 hops=1/2 attempt=1
+ms=0 node=3 event=DATA_TX id=3/19/1 dst=1 link=3>2 hops=1/2 attempt=1
+ms=2555 node=1 event=ACK_TIMEOUT id=1/19/1 dst=3 link=0>0 hops=0/2 attempt=1
+ms=2555 node=3 event=ACK_TIMEOUT id=3/19/1 dst=1 link=0>0 hops=0/2 attempt=1
+ms=2900 node=1 event=DATA_TX id=1/19/1 dst=3 link=1>2 hops=1/2 attempt=2
+ms=3020 node=2 event=DATA_RX id=1/19/1 dst=3 link=1>2 hops=1/2 attempt=0
+ms=3020 node=2 event=QUEUED_FOR_FORWARD id=1/19/1 dst=3 link=1>2 hops=1/2 attempt=0
+ms=3020 node=2 event=ACK_QUEUED id=1/19/1 link=2>1 status=ACCEPTED
+ms=3020 node=2 event=ACK_TX id=1/19/1 link=2>1 status=ACCEPTED
+ms=3020 node=3 event=DATA_RX id=1/19/1 dst=3 link=1>2 hops=1/2 attempt=0
+ms=3020 node=3 event=DATA_NOT_FOR_US id=1/19/1 dst=3 link=1>2 hops=1/2 attempt=0
+ms=3020 node=3 event=CHANNEL_DEFER id=1/19/1 dst=3 link=1>2 hops=1/2 attempt=0
+ms=3090 node=1 event=ACK_RX id=1/19/1 link=2>1 status=ACCEPTED
+ms=3090 node=1 event=HOP_CONFIRMED id=1/19/1 dst=3 link=0>0 hops=0/2 attempt=2
+ms=3090 node=3 event=ACK_RX id=1/19/1 link=2>1 status=ACCEPTED
+ms=3090 node=3 event=ACK_NOT_FOR_US id=1/19/1 link=2>1 status=ACCEPTED
+ms=3295 node=2 event=DATA_TX id=1/19/1 dst=3 link=2>3 hops=2/2 attempt=1
+ms=3415 node=1 event=DATA_RX id=1/19/1 dst=3 link=2>3 hops=2/2 attempt=0
+ms=3415 node=1 event=DATA_NOT_FOR_US id=1/19/1 dst=3 link=2>3 hops=2/2 attempt=0
+ms=3415 node=1 event=CHANNEL_DEFER id=1/19/1 dst=3 link=2>3 hops=2/2 attempt=0
+ms=3415 node=3 event=DATA_RX id=1/19/1 dst=3 link=2>3 hops=2/2 attempt=0
+ms=3415 node=3 event=QUEUED_FOR_PHONE id=1/19/1 dst=3 link=2>3 hops=2/2 attempt=0
+ms=3415 node=3 event=ACK_QUEUED id=1/19/1 link=3>2 status=ACCEPTED
+ms=3415 node=3 event=ACK_TX id=1/19/1 link=3>2 status=ACCEPTED
+ms=3415 node=3 event=BLE_NOTIFY_QUEUED id=1/19/1 dst=3 link=2>3 hops=2/2 attempt=0
+ms=3485 node=1 event=ACK_RX id=1/19/1 link=3>2 status=ACCEPTED
+ms=3485 node=1 event=ACK_NOT_FOR_US id=1/19/1 link=3>2 status=ACCEPTED
+ms=3485 node=2 event=ACK_RX id=1/19/1 link=3>2 status=ACCEPTED
+ms=3485 node=2 event=HOP_CONFIRMED id=1/19/1 dst=3 link=1>2 hops=1/2 attempt=1
+ms=3820 node=3 event=DATA_TX id=3/19/1 dst=1 link=3>2 hops=1/2 attempt=2
+ms=3940 node=1 event=DATA_RX id=3/19/1 dst=1 link=3>2 hops=1/2 attempt=0
+ms=3940 node=1 event=DATA_NOT_FOR_US id=3/19/1 dst=1 link=3>2 hops=1/2 attempt=0
+ms=3940 node=1 event=CHANNEL_DEFER id=3/19/1 dst=1 link=3>2 hops=1/2 attempt=0
+ms=3940 node=2 event=DATA_RX id=3/19/1 dst=1 link=3>2 hops=1/2 attempt=0
+ms=3940 node=2 event=QUEUED_FOR_FORWARD id=3/19/1 dst=1 link=3>2 hops=1/2 attempt=0
+ms=3940 node=2 event=ACK_QUEUED id=3/19/1 link=2>3 status=ACCEPTED
+ms=3940 node=2 event=ACK_TX id=3/19/1 link=2>3 status=ACCEPTED
+ms=4010 node=1 event=ACK_RX id=3/19/1 link=2>3 status=ACCEPTED
+ms=4010 node=1 event=ACK_NOT_FOR_US id=3/19/1 link=2>3 status=ACCEPTED
+ms=4010 node=3 event=ACK_RX id=3/19/1 link=2>3 status=ACCEPTED
+ms=4010 node=3 event=HOP_CONFIRMED id=3/19/1 dst=1 link=0>0 hops=0/2 attempt=2
+ms=4215 node=2 event=DATA_TX id=3/19/1 dst=1 link=2>1 hops=2/2 attempt=1
+ms=4335 node=1 event=DATA_RX id=3/19/1 dst=1 link=2>1 hops=2/2 attempt=0
+ms=4335 node=1 event=QUEUED_FOR_PHONE id=3/19/1 dst=1 link=2>1 hops=2/2 attempt=0
+ms=4335 node=1 event=ACK_QUEUED id=3/19/1 link=1>2 status=ACCEPTED
+ms=4335 node=1 event=ACK_TX id=3/19/1 link=1>2 status=ACCEPTED
+ms=4335 node=3 event=DATA_RX id=3/19/1 dst=1 link=2>1 hops=2/2 attempt=0
+ms=4335 node=3 event=DATA_NOT_FOR_US id=3/19/1 dst=1 link=2>1 hops=2/2 attempt=0
+ms=4335 node=3 event=CHANNEL_DEFER id=3/19/1 dst=1 link=2>1 hops=2/2 attempt=0
+ms=4335 node=1 event=BLE_NOTIFY_QUEUED id=3/19/1 dst=1 link=2>1 hops=2/2 attempt=0
+ms=4405 node=2 event=ACK_RX id=3/19/1 link=1>2 status=ACCEPTED
+ms=4405 node=2 event=HOP_CONFIRMED id=3/19/1 dst=1 link=3>2 hops=1/2 attempt=1
+ms=4405 node=3 event=ACK_RX id=3/19/1 link=1>2 status=ACCEPTED
+ms=4405 node=3 event=ACK_NOT_FOR_US id=3/19/1 link=1>2 status=ACCEPTED

@@ -1,0 +1,32 @@
+MobiWeave RelyV1.6 — A16 / C16 / B8
+内部固件标记 firmware=1.1.1-phoneframe
+
+本包按源码交付。在 Arduino 中打开 Firmware/nodes/MobiWeaveRelay，按板设置节点号后编译并上传：
+C 板把 NetworkConfig.h 里的 MW_NODE_ID 设为 2（源码默认），Flash 选 16MB；
+A 板设为 1，Flash 选 16MB；
+B 板设为 3，Flash 选 8MB。
+板型选 ESP32S3 Dev Module，关闭全片擦除。建议烧录顺序是先 C，再 A，再 B。
+烧录时先关闭占用该端口的串口监视器。
+
+打开串口监视器，波特率 115200，输入 ? 查看节点和版本。
+应分别显示 node=1、node=2、node=3；版本 firmware=1.1.1-phoneframe。
+
+手机分别连接 MobiWeave-A 和 MobiWeave-B，两边开启 TX Notify，并协商更大的 MTU。
+手机写入以 A5 5A 开头时是一条完整 V1 提交帧（文本或 8 字节位置）。
+普通文字写入也会被打包成帧，例如 A1 你好，目的节点用 BLE 目的特征。
+节点通知手机的是一条完整 V1 帧。默认 MTU 23 放不下一帧。
+也可以在 A 串口输入：send 3 A001 你好
+在 B 串口输入：send 1 B001 收到
+send 命令需要换行，并且始终是文本。C 只负责转发，不创建消息。
+
+快速命令：?、stats、routes、queue、raw on、raw off、stats reset。
+每 5 秒自动打印状态。日志可在 Arduino 串口监视器里保存。
+
+详细步骤：README.md
+故障测试：docs/测试步骤.md
+事件解释：docs/串口事件说明.md
+审核记录：validation/验证与审核记录.md
+
+主机测试 23 组已在本包重新跑过。
+模拟中双向共 1000 条消息通过。这不是实板空口测量结果。
+本包尚未在实板上烧录，手机最终收到内容仍需现场确认。
