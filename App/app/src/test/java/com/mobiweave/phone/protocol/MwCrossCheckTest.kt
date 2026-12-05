@@ -87,4 +87,39 @@ class MwCrossCheckTest {
         val back = (MwFrameCodec.parse(refText) as MwFrameCodec.ParseResult.Ok).frame as MwFrame.Data
         assertEquals("我在北坡", back.payloadAsText())
     }
+
+    // 下面两帧由 A 的中继固件（RelyV1.6 的 mw::encodeData）生成，模拟「节点通知给手机」的字节。
+    private val relayNotifyPosition = hex(
+        "A5 5A 01 01 24 00 02 00 03 00 01 00 03 00 07 00 00 00 02 00 00 00 00 DC 05 00 00 60 EA 00 00 02 02 02 80 61 9D 12 68 6A 67 48 F9 3F",
+    )
+    private val relayNotifyText = hex(
+        "A5 5A 01 01 25 00 02 00 03 00 01 00 03 00 07 00 00 00 01 00 00 00 00 00 00 00 00 60 EA 00 00 02 02 01 41 31 20 E4 BD A0 E5 A5 BD A2 68",
+    )
+
+    @Test
+    fun `中继固件通知的位置帧能被手机解析`() {
+        val parsed = MwFrameCodec.parse(relayNotifyPosition)
+        assertTrue(parsed is MwFrameCodec.ParseResult.Ok)
+        val data = (parsed as MwFrameCodec.ParseResult.Ok).frame as MwFrame.Data
+        assertEquals(2, data.senderId)
+        assertEquals(3, data.receiverId)
+        assertEquals(3, data.destinationId)
+        assertEquals(MessageId(1, 7, 2), data.messageId)
+        assertEquals(1500L, data.ageMs)
+        assertEquals(60000L, data.lifetimeMs)
+        assertEquals(2, data.hopCount)
+        assertEquals(2, data.hopLimit)
+        assertEquals(MwSpec.PAYLOAD_POSITION, data.payloadType)
+        assertEquals(31.2304, data.payloadAsPosition()!!.lat, 1e-7)
+        assertEquals(121.4737, data.payloadAsPosition()!!.lon, 1e-7)
+    }
+
+    @Test
+    fun `中继固件通知的文本帧能被手机解析`() {
+        val parsed = MwFrameCodec.parse(relayNotifyText)
+        val data = (parsed as MwFrameCodec.ParseResult.Ok).frame as MwFrame.Data
+        assertEquals(MwSpec.PAYLOAD_TEXT, data.payloadType)
+        assertEquals("A1 你好", data.payloadAsText())
+        assertEquals(MessageId(1, 7, 1), data.messageId)
+    }
 }
