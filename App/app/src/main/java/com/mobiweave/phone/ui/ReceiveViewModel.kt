@@ -11,6 +11,7 @@ import com.mobiweave.phone.protocol.MwFrame
 import com.mobiweave.phone.protocol.MwFrameAssembler
 import com.mobiweave.phone.protocol.MwFrameCodec
 import com.mobiweave.phone.protocol.MwSpec
+import com.mobiweave.phone.protocol.Submission
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,6 +77,13 @@ data class AckRecord(
     val receivedAt: Long,
 )
 
+data class SendAttempt(
+    val label: String,
+    val hex: String,
+    val ok: Boolean,
+    val note: String,
+)
+
 data class LogLine(val level: Level, val text: String) {
     enum class Level { INFO, WARN, ERROR }
 }
@@ -94,6 +102,7 @@ data class UiState(
     val droppedBytes: Int = 0,
     val pendingBytes: Int = 0,
     val showAllDevices: Boolean = false,
+    val lastSend: SendAttempt? = null,
 )
 
 /**
@@ -177,6 +186,66 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     fun clearProblems() {
         problems.clear()
         _state.value = _state.value.copy(problems = emptyList())
+    }
+
+    /**
+     * 联调用：走「提交帧」路径（A5 5A 开头），节点会用 parseSubmitFrame 解析。
+     * 与队友正在做的正式发送侧是同一条路，这里只是拿固定文本验证固件。
+     */
+    fun sendSubmitFrame(destination: Int, text: String) {
+        val bytes = try {
+            Submission.bytes(Submission.text(destination, text))
+        } catch (e: IllegalArgumentException) {
+            record(SendAttempt("提交帧", "-", false, e.message ?: "参数不合法"))
+            return
+        }
+        val ok = ble.writeBytes(bytes)
+        record(
+            SendAttempt(
+                label = "提交帧（A5 5A）",
+                hex = Submission.hex(bytes),
+                ok = ok,
+                note = if (ok) "已写入 RX 特征，等节点 ACK" else "写入失败：看界面上的告警",
+            ),
+        )
+    }
+
+    /**
+     * 联调用：走「纯文本」路径（不带帧头），节点把它当 UTF-8，目的节点取目的特征的当前值。
+     */
+    fun sendPlaintext(destination: Int, text: String) {
+        val payload = text.toByteArray(Charsets.UTF_8)
+        if (payload.isEmpty()) {
+            record(SendAttempt("纯文本", "-", false, "文本为空"))
+            return
+        }
+        if (payload.size > MwSpec.PAYLOAD_MAX) {
+            record(SendAttempt("纯文本", Submission.hex(payload), false,
+                "${payload.size} 字节超过载荷上限 ${MwSpec.PAYLOAD_MAX}"))
+            return
+        }
+        val destOk = ble.writeDestination(destination)
+        if (!destOk) {
+            record(SendAttempt("纯文本", Submission.hex(payload), false, "写目的节点特征失败，没发出去"))
+            return
+        }
+        val ok = ble.writeBytes(payload)
+        record(
+            SendAttempt(
+                label = "纯文本（目的 $destination）",
+                hex = Submission.hex(payload),
+                ok = ok,
+                note = if (ok) "已写入 RX 特征，等节点 ACK" else "写入失败：看界面上的告警",
+            ),
+        )
+    }
+
+    private fun record(attempt: SendAttempt) {
+        _state.value = _state.value.copy(lastSend = attempt)
+        addLog(
+            if (attempt.ok) LogLine.Level.INFO else LogLine.Level.WARN,
+            "发送[${attempt.label}] ${if (attempt.ok) "已提交" else "失败"}：${attempt.note}",
+        )
     }
 
     /** 造一条协议合法的 DATA 帧（位置）喂给解析器，用来在没有板子时验界面。 */

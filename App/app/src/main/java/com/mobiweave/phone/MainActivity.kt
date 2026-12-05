@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.mobiweave.phone.ui.ReceiveScreen
+import com.mobiweave.phone.ui.SendScreen
 import com.mobiweave.phone.ui.ReceiveViewModel
 
 private val DarkColors = darkColorScheme(
@@ -106,7 +107,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
         Column(Modifier.padding(padding).fillMaxSize()) {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("接收") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("发送（待接）") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("发送（联调）") })
             }
             when (tab) {
                 0 -> ReceiveScreen(
@@ -119,7 +120,11 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     onClearProblems = vm::clearProblems,
                     onShowAllDevices = vm::setShowAllDevices,
                 )
-                else -> Placeholder()
+                else -> SendScreen(
+                    state = state,
+                    onSendSubmit = vm::sendSubmitFrame,
+                    onSendPlaintext = vm::sendPlaintext,
+                )
             }
         }
     }

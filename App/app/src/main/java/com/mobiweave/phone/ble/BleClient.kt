@@ -34,6 +34,8 @@ class BleClient(private val context: Context) {
         val RX_UUID: UUID = UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E") // 手机 → 节点
         val TX_UUID: UUID = UUID.fromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E") // 节点 → 手机
         val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
+        /** 目的节点特征：两字节小端。只对「纯文本写入」路径生效。 */
+        val DEST_UUID: UUID = UUID.fromString("A1270001-6FAB-41A9-BCF1-E8A137970001")
         const val REQUESTED_MTU = 247
 
         /** 板子的广播名各家不同：A 那边看到的是 "UART Service"，自己烧的可能是 node-1 / ESP32-S3。 */
@@ -69,6 +71,7 @@ class BleClient(private val context: Context) {
     private var gatt: BluetoothGatt? = null
     private var rxChar: BluetoothGattCharacteristic? = null
     private var txChar: BluetoothGattCharacteristic? = null
+    private var destChar: BluetoothGattCharacteristic? = null
     private var scanning = false
     private var mtu = 23
 
@@ -148,6 +151,7 @@ class BleClient(private val context: Context) {
         gatt = null
         rxChar = null
         txChar = null
+        destChar = null
         mtu = 23
         _state.value = State.Idle
     }
@@ -186,6 +190,7 @@ class BleClient(private val context: Context) {
             }
             rxChar = service.getCharacteristic(RX_UUID)
             txChar = service.getCharacteristic(TX_UUID)
+            destChar = service.getCharacteristic(DEST_UUID)
             val tx = txChar
             if (tx == null) {
                 _state.value = State.Failed("没有 TX 特征，收不到数据")
@@ -257,6 +262,15 @@ class BleClient(private val context: Context) {
             warn("一帧 ${payload.size} 字节超过 MTU($mtu)-3，协议本阶段不自动分片，已拒发")
             return false
         }
+        return writeRaw(g, characteristic, payload)
+    }
+
+    /** 真正往某个特征写一次。API 33 前后返回类型不同，这里是唯一的转换点。 */
+    private fun writeRaw(
+        g: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        payload: ByteArray,
+    ): Boolean {
         // 注意：API 33 的 writeCharacteristic(char, byte[], int) 返回的是状态码 Int，
         // 而老 API 返回 Boolean——两个分支必须各自转成 Boolean，否则 Kotlin 会推成公共父类型。
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -270,6 +284,20 @@ class BleClient(private val context: Context) {
             @Suppress("DEPRECATION")
             g.writeCharacteristic(characteristic)
         }
+    }
+
+    /**
+     * 写「目的节点」特征（纯文本路径才用得到；提交帧自带 destination，会覆盖它）。
+     * 两字节小端。
+     */
+    fun writeDestination(destination: Int): Boolean {
+        val characteristic = destChar ?: run {
+            warn("没有目的节点特征，纯文本路径用不了")
+            return false
+        }
+        val g = gatt ?: return false
+        val payload = byteArrayOf((destination and 0xFF).toByte(), ((destination ushr 8) and 0xFF).toByte())
+        return writeRaw(g, characteristic, payload)
     }
 
     private fun warn(message: String) {

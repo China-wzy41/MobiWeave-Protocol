@@ -1,0 +1,167 @@
+package com.mobiweave.phone.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+private val GREEN = Color(0xFF4ADE80)
+private val AMBER = Color(0xFFFBBF24)
+private val RED = Color(0xFFF87171)
+
+/**
+ * 联调面板：把「两条写入路径」都试一遍，好让联调时能分清是手机发错了还是固件收错了。
+ *
+ * 正式的发送侧（取本机坐标 → 发送）由另一位队友做，这里只是固定文本的验证入口。
+ */
+@Composable
+fun SendScreen(
+    state: UiState,
+    onSendSubmit: (Int, String) -> Unit,
+    onSendPlaintext: (Int, String) -> Unit,
+) {
+    var destText by remember { mutableStateOf("3") }
+    var body by remember { mutableStateOf("A1 你好") }
+    val dest = destText.trim().toIntOrNull()
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text("两条写入路径（固件侧行为不同）", fontWeight = FontWeight.Bold)
+
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "① 提交帧：以 A5 5A 开头的完整 V1 DATA 帧。节点走 parseSubmitFrame()，" +
+                        "目的节点、载荷类型都取自帧里。串口会打 frame=1。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "② 纯文本：不带帧头的 UTF-8 文本，固定当类型 1。目的节点要先写目的特征" +
+                        "（a1270001-…，两字节小端），串口会打 frame=0。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "判据：节点串口的 BLE_WRITE_RESULT 里 frame=1 走①、frame=0 走②；" +
+                        "如果 App 显示已写入但节点没有任何 BLE_WRITE_RESULT，那说明字节没到板子。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF9CA3AF),
+                )
+            }
+        }
+
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text("发一条测试消息", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = destText,
+                        onValueChange = { destText = it.filter { c -> c.isDigit() }.take(5) },
+                        label = { Text("目的节点") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = body,
+                        onValueChange = { body = it.take(132) },
+                        label = { Text("内容（≤132 字节）") },
+                        singleLine = true,
+                        modifier = Modifier.weight(2f),
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { dest?.let { onSendSubmit(it, body) } },
+                        enabled = dest != null && dest > 0 && dest < 0xFFFF && body.isNotEmpty(),
+                    ) { Text("发提交帧（A5 5A）") }
+
+                    OutlinedButton(
+                        onClick = { dest?.let { onSendPlaintext(it, body) } },
+                        enabled = dest != null && dest > 0 && dest < 0xFFFF && body.isNotEmpty(),
+                    ) { Text("发纯文本") }
+                }
+
+                val bad = dest == null || dest <= 0 || dest >= 0xFFFF
+                if (bad) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "目的节点要填 1–65534（0 和 65535 是保留值）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RED,
+                    )
+                }
+            }
+        }
+
+        state.lastSend?.let { send ->
+            Card {
+                Column(Modifier.padding(12.dp)) {
+                    Text("上一次发送", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "${send.label} · ${if (send.ok) "已提交" else "失败"}",
+                        color = if (send.ok) GREEN else RED,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        send.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text("实际写进 RX 的字节：", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        send.hex,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = AMBER,
+                    )
+                }
+            }
+        }
+
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text("这一版还缺什么", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "正式发送侧（手机取自己的坐标 → 组帧 → 发出去）由队友做，合并点就是 protocol/Submission.kt。\n" +
+                        "这里两个按钮用的是固定文本，只为了验证固件那两条路径通不通。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
