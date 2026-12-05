@@ -1,0 +1,7 @@
+MobiWeave V1.1: Board C, node 2, ESP32-S3, 16 MB, console 115200.
+Writes bootloader, partition table, OTA selector and application. Keeps NVS at 0x9000..0xdfff.
+WRITE 0x0 MobiWeaveRelay.ino.bootloader.bin
+WRITE 0x8000 MobiWeaveRelay.ino.partitions.bin
+WRITE 0xe000 boot_app0.bin
+WRITE 0x10000 MobiWeaveRelay.ino.bin
+DRY_RUN_OK: image hashes checked; no serial port opened.

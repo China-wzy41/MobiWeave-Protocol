@@ -1,0 +1,7 @@
+PASS flash mock A: size, backup, NVS layout, four write offsets
+PASS flash mock C: size, backup, NVS layout, four write offsets
+PASS flash mock B: size, backup, NVS layout, four write offsets
+PASS flash mock wrong_size: stopped before write
+PASS flash mock wrong_layout: stopped before write
+PASS flash mock tampered_image: stopped before write
+PASS 6/6 flasher scenarios. No physical serial port was opened.

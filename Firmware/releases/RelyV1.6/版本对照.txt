@@ -1,0 +1,15 @@
+固件版本对照（2026-12-05）
+
+按桌面原文件的建立时间及版本用途，从早到晚编号；对应文件夹和压缩包同号。
+
+RelyV1.1：BLE-LoRa 桥接通知修复版，最早版本 原名：MobiWeave_BLE_LoRa_Bridge_notify_fix 压缩包：原桌面没有对应压缩包 
+RelyV1.2：V1 BLE 启动修复版 原名：MobiWeaveRelay-V1-BLE-fix 压缩包：有同名 .zip 
+RelyV1.3：V1 BLE 断开重连修复版 原名：MobiWeaveRelay-V1-BLE-reconnect 压缩包：有同名 .zip 
+RelyV1.4：仅 C 板的 16MB 诊断固件，不是完整三板版本 原名：MobiWeaveRelay-C-Diag-16MB 压缩包：有同名 .zip 
+RelyV1.5：完整三板优化版：A16/C16/B8；内部固件版本 1.1.0-testready 原名：MobiWeaveRelay-V1.1-A16-C16-B8 压缩包：有同名 .zip 
+RelyV1.6：在 V1.5 源码上做手机整帧 BLE 提交，并把节点到手机的通知改成完整 V1 帧。明文写入（不以 A5 5A 开头）保留。压缩包：RelyV1.6.zip
+当前最新完整三板源码：RelyV1.6。RelyV1.4 仅用于 C 板诊断。请在 Arduino 中按 A16、C16、B8 分别编译后烧录。
+编号是外部归档编号。V1.1 到 V1.5 的内部标记保持各自原值。
+RelyV1.6 是例外：内部标记改为 1.1.1-phoneframe。BLE 提交和通知的字节变了，串口 ? 必须能和 V1.5 的 1.1.0-testready 分开。无线 V1 字段、CRC、路由和 UUID 没有改。
+RelyV1.5 中已有的 backups 烧录备份在本包中继续保留。
+V1.5 时“手机 App 整帧 BLE 提交适配尚未实施”。V1.6 实施了提交帧解析和完整帧通知。本包已去掉预编译镜像和 cmd 烧录入口，请在 Arduino 中编译上传。没有新的实板结果。

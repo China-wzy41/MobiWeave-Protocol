@@ -34,7 +34,7 @@
 
 芯片规格书是商家标成 `esp32-s3_datasheet_cn.pdf` 的 83 页 PDF，页脚是乐鑫 ESP32-S3 规格书 v2.2。正文用了特殊字体，文本抽取读不出订购表，所以不从这份 PDF 引用 Flash/PSRAM 容量。
 
-问答页两种查 PSRAM 的方法都是商家例程，没有改昨天的 `初次连接测试`：MicroPython 的 `main.py`，以及 `PSRAM.ino` 里 `psramFound()` 后打印 `ESP.getPsramSize()`。PSRAM 不是 LoRa 串口通信所必需。
+问答页两种查 PSRAM 的方法都是商家例程，没有改昨天的 [初次连接测试](../../../experiments/first-connection/README.md)：MicroPython 的 `main.py`，以及 `PSRAM.ino` 里 `psramFound()` 后打印 `ESP.getPsramSize()`。PSRAM 不是 LoRa 串口通信所必需。
 
 CAM 页另写了 Flash 16MB、QIO 80MHz、摄像头和 SD 卡引脚。用户未说明购买 CAM，CAM 设置不套用普通板。
 

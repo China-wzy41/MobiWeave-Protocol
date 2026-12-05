@@ -35,7 +35,7 @@
 
 每个节点：ESP32-S3、LoRa、PJ15。PJ15 只给 LoRa 供电，ESP 用自己的 USB，共地。LoRa TXD → GPIO18，RXD → GPIO17，模块侧 9600 8N1，电脑侧 115200。两端退出 AT，透明传输。读回是 MODE0、LEVEL3、SLEEP2、CH01、10 dBm。冒烟工具不发 AT。
 
-软件版本：`4e9a3b22598ca1f1aff54193911e4ca8e28e697b`。固件目录 [LoRaUsbBridge](../../Firmware/LoRaUsbBridge/)，两端同一份。该树在 esp32 核心 3.3.13 下四种 USB 配置编译通过；编译通过不等于本次重新烧录证明。原来的 AT 菜单没有改。电脑工具是 [v1_data_smoke](../../Host/v1_data_smoke/)。
+软件版本：`4e9a3b22598ca1f1aff54193911e4ca8e28e697b`。固件目录 [LoRaUsbBridge](../../Firmware/experiments/LoRaUsbBridge/)，两端同一份。该树在 esp32 核心 3.3.13 下四种 USB 配置编译通过；编译通过不等于本次重新烧录证明。原来的 AT 菜单没有改。电脑工具是 [v1_data_smoke](../../Host/v1_data_smoke/)。
 
 软件测试在 `Host/v1_data_smoke` 执行：
 

@@ -12,4 +12,4 @@
 - 不改射频参数，不自动发送，不控制 M0/M1。
 - 这份 AT 程序的通过是串口结果。实验台两节点无线通信另有记录，不由这份菜单程序代表，也不包括确认、重试、去重、转发或多跳。
 
-官方草图名只允许基本拉丁字母、数字、下划线、点和短横线。下载后若 Arduino IDE 1.8.x 拒绝中文名称，把文件夹和 `.ino` 一起改成同一个 ASCII 名 `LoRa_FirstConnect` 即可；仓库里的中文路径不改。
+仓库目录是 `Firmware/experiments/first-connection`，草图文件是 `first-connection.ino`。文件夹名和 `.ino` 文件名一致，Arduino IDE 可以直接打开。

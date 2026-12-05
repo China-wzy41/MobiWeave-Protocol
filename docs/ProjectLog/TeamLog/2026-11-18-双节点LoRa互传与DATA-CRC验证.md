@@ -8,7 +8,7 @@ wzy（角色 A）实际操作。两台电脑、两个节点。板 1、板 2 不�
 
 用户报告双向短文字，以及 A001–A010、B001–B010，手动间隔约 2 秒，已经成功。截图只覆盖当时屏幕上的内容。没有正式的 100/100，也没有三轮 1000 包。
 
-两端烧的是同一份 [LoRaUsbBridge](../../../Firmware/LoRaUsbBridge/)。esp32 核心 3.3.13 下四种 USB 配置编译通过。原来的 AT 菜单程序没有改。电脑侧是 [v1_data_smoke](../../../Host/v1_data_smoke/)，软件测试 19 项通过。固件和上位机所在版本是 `4e9a3b22598ca1f1aff54193911e4ca8e28e697b`。
+两端烧的是同一份 [LoRaUsbBridge](../../../Firmware/experiments/LoRaUsbBridge/)。esp32 核心 3.3.13 下四种 USB 配置编译通过。原来的 AT 菜单程序没有改。电脑侧是 [v1_data_smoke](../../../Host/v1_data_smoke/)，软件测试 19 项通过。固件和上位机所在版本是 `4e9a3b22598ca1f1aff54193911e4ca8e28e697b`。
 
 DATA/CRC 只有 4 帧。两台电脑各有自己的 run_id：node1 为 `20261118-204843`，node2 为 `20261118-210410`，不是同一时钟。node1 发出的 126 字节与 node2 收到的 126 字节逐字节相同；node2 发出的 41 字节与 node1 收到的 41 字节逐字节相同。
 
