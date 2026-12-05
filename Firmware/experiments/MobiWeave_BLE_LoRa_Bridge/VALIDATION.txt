@@ -1,0 +1,12 @@
+subscription-fix-v1
+Reviewed against upstream arduino-esp32 3.3.4 BLE API and event dispatch.
+Bench-tested 2026-11-28 (Asia/Shanghai) on hardware for a short-text path:
+phone-BLE-ESP-LoRa-LoRa-ESP-phone, NimBLE.
+The two archived serial screenshots are about two minutes apart
+(COM10 seq=1 LOCAL_ONLY, COM14 seq=2 LORA_RX CRC_OK) and are not one matched message.
+The user reported mutual transfer and phone display. Those phone screens are not in this handoff.
+Original archive byte-size compilation claims apply only to the original revision.
+They were not re-measured for subscription-fix-v1 in this handoff.
+README section 6 checks that this handoff does not show remain pending.
+@B1 framing is experimental and is not frozen MobiWeave v1.
+Payload remains 1-20 printable ASCII bytes.
