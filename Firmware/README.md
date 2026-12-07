@@ -2,18 +2,16 @@
 
 A 主责，B 配合协议，D 配合电脑串口。
 
-## 现在烧这一份
+## 当前发布
 
-在 Arduino IDE 中打开 [nodes/MobiWeaveRelay](nodes/MobiWeaveRelay/)。内部标记 `1.1.1-phoneframe`。三板角色在 `NetworkConfig.h` 的 `MW_NODE_ID`：A=1，C=2（源码默认），B=3。
+Arduino 优先打开 [RelyV1.6.1 发布说明](releases/RelyV1.6.1/README.md)内的源码；本次更新精简串口日志，保留 V1 无线帧和 BLE 通知格式。按目标板设置 `MW_NODE_ID`：A=1、C=2、B=3。发布包默认是 B。Flash 容量与分区以实板配置为准。
 
-板型 ESP32S3 Dev Module，Arduino-ESP32 板卡包 3.3.4。QIO 80MHz，PSRAM Disabled，USB CDC On Boot Disabled，Hardware CDC and JTAG，Partition Scheme 为 Default 4MB with spiffs。Erase All Flash Before Sketch Upload 设为 Disabled。建议顺序先 C，再 A，再 B。串口 115200，输入 `?` 后应看到对应节点号和 `firmware=1.1.1-phoneframe`。
-
-这一份尚未在实板上编译、烧录或测试。烧录注意事项和当天记录见 [2026-12-05 工程日志](../docs/ProjectLog/A_wzy/2026-12-05-RelyV1.6手机整帧BLE提交.md)。
+串口 115200，输入 `?` 看状态；启动显示 `LOG_MODE mode=EVENTS periodic_stats=off`。真机台架结果见 [三节点短文字实验](experiments/2026-12-07-three-node-ble-lora/README.md)。
 
 ## 目录
 
-- [nodes](nodes/)：当前中继源码 [MobiWeaveRelay](nodes/MobiWeaveRelay/)。[fixed-nodes](nodes/fixed-nodes/README.md) 是更早的节点说明，里面没有可烧录的草图。
-- [releases](releases/RelyV1.6/)：RelyV1.6 桌面交付快照，含说明、主机测试、工具和校验记录。主机测试 23/23 组在包内，是 PC 模拟。实板尚未烧录。编译上传时打开上面的 `nodes/MobiWeaveRelay`。
+- [nodes](nodes/)：开发中的中继源码 [MobiWeaveRelay](nodes/MobiWeaveRelay/)。[fixed-nodes](nodes/fixed-nodes/README.md) 是更早的节点说明，里面没有可烧录的草图。
+- [releases](releases/)：[RelyV1.6.1 当前发布](releases/RelyV1.6.1/README.md)（源码与主机测试），[RelyV1.6 历史快照](releases/RelyV1.6/README.md)。
 - [hardware](hardware/硬件清单与接线.md)：接线、板记录和 [开发环境与烧录](hardware/开发环境与烧录.md)。[板1、板2](hardware/2026-11-17-ESP32-LoRa成功板记录.md)。[芯路城资料](hardware/vendor/xinlu-esp32s3/README.md)。
 - [experiments](experiments/)：[BLE/LoRa 短文字桥](experiments/MobiWeave_BLE_LoRa_Bridge/README.md)（2026-11-28，subscription-fix-v1）、[LoRa USB 桥](experiments/LoRaUsbBridge/README.md)、[初次连接测试](experiments/first-connection/README.md)（2026-11-17 的 AT 菜单）。
 - [tests](tests/)：[板内自测](tests/MobiWeave_Stream_Timeout_Test/MobiWeave_Stream_Timeout_Test.ino)、[空口联调](tests/MobiWeave_Link_Test/README.md)（[2026-11-21 记录](../Tests/hardware-bringup-2026-11-21.md)）、[双板 ACK 联调](tests/MobiWeave_Node_Test/README.md)（[2026-12-01 日志](../Tests/raw/2026-12-01-two-node-lora-ack/)）、[DiagBoot](tests/DiagBoot/README.md)。RelyV1.6 的主机测试留在发布快照里。
