@@ -255,7 +255,8 @@ private fun ConnectionCard(
                 is BleClient.State.Idle -> "未连接" to MaterialTheme.colorScheme.onSurfaceVariant
                 is BleClient.State.Scanning -> "正在扫描…" to Color(0xFF60A5FA)
                 is BleClient.State.Connecting -> "连接中 ${s.address}" to AMBER
-                is BleClient.State.Connected -> "已连接 ${s.address} · MTU ${s.mtu}" to GREEN
+                is BleClient.State.Connected ->
+                    (if (s.name != null) "已连接 ${s.name} · MTU ${s.mtu}" else "已连接 ${s.address} · MTU ${s.mtu}") to GREEN
                 is BleClient.State.Failed -> "失败：${s.reason}" to RED
             }
             Text(label, color = color, fontWeight = FontWeight.Bold)
