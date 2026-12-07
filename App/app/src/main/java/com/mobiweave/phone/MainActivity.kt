@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.mobiweave.phone.ble.BleClient
 import com.mobiweave.phone.ui.ReceiveScreen
 import com.mobiweave.phone.ui.SendScreen
 import com.mobiweave.phone.ui.ReceiveViewModel
@@ -94,10 +95,17 @@ private fun AppRoot(vm: ReceiveViewModel) {
                 title = {
                     Column {
                         Text("MobiWeave 手机端", fontWeight = FontWeight.Bold)
+                        val conn = state.ble
                         Text(
-                            "接收节点坐标 · 数据来自 BLE",
+                            when (conn) {
+                                is BleClient.State.Connected ->
+                                    "已连接 ${conn.name ?: conn.address} · MTU ${conn.mtu}"
+                                is BleClient.State.Connecting -> "连接中 ${conn.address}"
+                                else -> "接收节点坐标 · 数据来自 BLE"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (conn is BleClient.State.Connected) Color(0xFF4ADE80)
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 },

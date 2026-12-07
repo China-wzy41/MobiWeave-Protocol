@@ -50,7 +50,7 @@ class BleClient(private val context: Context) {
         data object Idle : State
         data object Scanning : State
         data class Connecting(val address: String) : State
-        data class Connected(val address: String, val mtu: Int) : State
+        data class Connected(val address: String, val mtu: Int, val name: String? = null) : State
         data class Failed(val reason: String) : State
     }
 
@@ -59,6 +59,8 @@ class BleClient(private val context: Context) {
 
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
+
+    private val knownNames = mutableMapOf<String, String>()
 
     private val _peers = MutableStateFlow<List<Peer>>(emptyList())
     val peers: StateFlow<List<Peer>> = _peers
@@ -106,8 +108,8 @@ class BleClient(private val context: Context) {
                 !DeviceFilter.isLikelyNode(name, record?.serviceUuids?.map { it.uuid })) return
 
             val peer = Peer(name, result.device.address, result.rssi)
-            _peers.value = (_peers.value.filterNot { it.address == peer.address } + peer)
-                .sortedByDescending { it.rssi }
+            peer.name?.let { knownNames[peer.address] = it }
+            _peers.value = PeerOrder.upsert(_peers.value, peer) { it.address }
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -207,7 +209,8 @@ class BleClient(private val context: Context) {
             }
             if (rxChar == null) warn("没有 RX 特征，只能收不能发")
             enableNotify(g, tx)
-            _state.value = State.Connected(g.device.address, mtu)
+            val deviceName = runCatching { g.device.name }.getOrNull() ?: knownNames[g.device.address]
+            _state.value = State.Connected(g.device.address, mtu, deviceName)
         }
 
         override fun onCharacteristicChanged(
