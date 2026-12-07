@@ -14,6 +14,8 @@ import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -74,6 +76,13 @@ class BleClient(private val context: Context) {
     private var destChar: BluetoothGattCharacteristic? = null
     private var scanning = false
     private var mtu = 23
+
+    // GATT 一次只允许一个写操作在飞，所以自己排队；不然连写两次时第二次会直接返回 false。
+    private data class PendingWrite(val ch: BluetoothGattCharacteristic, val data: ByteArray)
+    private val writeQueue = ArrayDeque<PendingWrite>()
+    private val writeLock = Any()
+    private var writeInFlight = false
+    private val retryHandler = Handler(Looper.getMainLooper())
 
     /** 调试开关：true 时把附近所有 BLE 设备都列出来；默认只列自己的节点。 */
     var showAllDevices = false
@@ -224,7 +233,7 @@ class BleClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
-            if (status != BluetoothGatt.GATT_SUCCESS) warn("写入失败，状态码 $status")
+            onWriteCallback(status)
         }
     }
 
@@ -246,23 +255,72 @@ class BleClient(private val context: Context) {
 
     // ---------------- 发 ----------------
 
-    /** 发送一个 V1 帧（已编码的字节，不加任何换行）。返回是否成功提交给 GATT。 */
+    /** 发送一个 V1 帧（已编码的字节，不加任何换行）。返回是否成功入队。 */
     fun writeFrame(frame: com.mobiweave.phone.protocol.MwFrame): Boolean =
         writeBytes(com.mobiweave.phone.protocol.MwFrameCodec.encode(frame))
 
-    /** 发送原始字节。一个 V1 帧最长 168 字节，可能超过单次写入上限。
-     *  本阶段**不自动分片**：超过就拒绝并告警，由上层决定是拆帧还是提 MTU。 */
-    fun writeBytes(payload: ByteArray): Boolean {
-        val characteristic = rxChar ?: run {
-            warn("没有 RX 特征，发不出去")
+    /** 发送原始字节（入队，按 GATT 一次一个的顺序写出去）。
+     *  一帧最长 168 字节；本阶段**不自动分片**，超过单次写入上限就拒发。 */
+    fun writeBytes(payload: ByteArray): Boolean = enqueue(rxChar, payload, "RX")
+
+    /**
+     * 写「目的节点」特征（纯文本路径才用得到；提交帧自带 destination，会覆盖它）。
+     * 两字节小端。
+     */
+    fun writeDestination(destination: Int): Boolean {
+        val payload = byteArrayOf((destination and 0xFF).toByte(), ((destination ushr 8) and 0xFF).toByte())
+        return enqueue(destChar, payload, "目的节点")
+    }
+
+    private fun enqueue(
+        characteristic: BluetoothGattCharacteristic?,
+        payload: ByteArray,
+        label: String,
+    ): Boolean {
+        if (gatt == null) {
+            warn("还没连上，发不出去")
             return false
         }
-        val g = gatt ?: return false
+        if (characteristic == null) {
+            warn("没有「$label」特征：固件可能不是 RelyV1.6，或服务还没发现完（先断开重连一次）")
+            return false
+        }
         if (payload.size > mtu - 3) {
-            warn("一帧 ${payload.size} 字节超过 MTU($mtu)-3，协议本阶段不自动分片，已拒发")
+            warn("${payload.size} 字节超过 MTU($mtu)-3，本阶段不分片，已拒发")
             return false
         }
-        return writeRaw(g, characteristic, payload)
+        synchronized(writeLock) { writeQueue.addLast(PendingWrite(characteristic, payload)) }
+        pumpWrites()
+        return true
+    }
+
+    /** 一次只发一个写操作，等回调回来再发下一个。 */
+    private fun pumpWrites() {
+        synchronized(writeLock) {
+            if (writeInFlight) return
+            val next = writeQueue.firstOrNull() ?: return
+            val g = gatt ?: run {
+                writeQueue.clear()
+                return
+            }
+            writeInFlight = true
+            if (!writeRaw(g, next.ch, next.data)) {
+                // GATT 忙（上一条还没回回调）或栈拒绝：退回去，稍后重试一次
+                writeInFlight = false
+                writeQueue.removeFirst()
+                warn("写入被 GATT 拒绝（${next.data.size} 字节），稍后重试。若反复出现请断开重连")
+                retryHandler.postDelayed({ pumpWrites() }, 150)
+            }
+        }
+    }
+
+    private fun onWriteCallback(status: Int) {
+        if (status != BluetoothGatt.GATT_SUCCESS) warn("写入失败，状态码 $status")
+        synchronized(writeLock) {
+            writeInFlight = false
+            if (writeQueue.isNotEmpty()) writeQueue.removeFirst()
+        }
+        pumpWrites()
     }
 
     /** 真正往某个特征写一次。API 33 前后返回类型不同，这里是唯一的转换点。 */
@@ -284,20 +342,6 @@ class BleClient(private val context: Context) {
             @Suppress("DEPRECATION")
             g.writeCharacteristic(characteristic)
         }
-    }
-
-    /**
-     * 写「目的节点」特征（纯文本路径才用得到；提交帧自带 destination，会覆盖它）。
-     * 两字节小端。
-     */
-    fun writeDestination(destination: Int): Boolean {
-        val characteristic = destChar ?: run {
-            warn("没有目的节点特征，纯文本路径用不了")
-            return false
-        }
-        val g = gatt ?: return false
-        val payload = byteArrayOf((destination and 0xFF).toByte(), ((destination ushr 8) and 0xFF).toByte())
-        return writeRaw(g, characteristic, payload)
     }
 
     private fun warn(message: String) {
