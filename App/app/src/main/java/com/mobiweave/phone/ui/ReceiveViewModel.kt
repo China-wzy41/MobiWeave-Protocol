@@ -1,6 +1,10 @@
 package com.mobiweave.phone.ui
 
+import android.annotation.SuppressLint
 import android.app.Application
+import android.content.Context
+import android.location.Location
+import android.location.LocationManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mobiweave.phone.ble.BleClient
@@ -13,8 +17,10 @@ import com.mobiweave.phone.protocol.MwFrameCodec
 import com.mobiweave.phone.protocol.MwSpec
 import com.mobiweave.phone.protocol.Submission
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -103,6 +109,8 @@ data class UiState(
     val pendingBytes: Int = 0,
     val showAllDevices: Boolean = false,
     val lastSend: SendAttempt? = null,
+    val sharing: Boolean = false,
+    val lastLocation: String? = null,
 )
 
 /**
@@ -114,6 +122,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
 
     private val ble = BleClient(app)
     private val assembler = MwFrameAssembler()
+    private var sharingJob: Job? = null
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state
@@ -246,6 +255,69 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             if (attempt.ok) LogLine.Level.INFO else LogLine.Level.WARN,
             "发送[${attempt.label}] ${if (attempt.ok) "已提交" else "失败"}：${attempt.note}",
         )
+    }
+
+    // ---------------- 位置发送 ----------------
+
+    /** 直接发一个位置提交帧（8 字节 payload_type=2）。坐标越界会拒发。 */
+    fun sendPosition(destination: Int, lat: Double, lon: Double) {
+        val bytes = try {
+            Submission.bytes(Submission.position(destination, lat, lon))
+        } catch (e: IllegalArgumentException) {
+            record(SendAttempt("位置", "-", false, e.message ?: "坐标不合法"))
+            return
+        }
+        val ok = ble.writeBytes(bytes)
+        record(
+            SendAttempt(
+                label = "位置（$destination）",
+                hex = Submission.hex(bytes),
+                ok = ok,
+                note = if (ok) "已写入 RX 特征，等节点 ACK" else "写入失败：看界面上的告警",
+            ),
+        )
+        _state.value = _state.value.copy(lastLocation = "%.6f, %.6f".format(lat, lon))
+    }
+
+    /** 取一次本机位置并发送。没有新鲜定位就报错，让用户走手动坐标。 */
+    @SuppressLint("MissingPermission")
+    fun sendCurrentPosition(destination: Int) {
+        val loc = lastKnownLocation()
+        if (loc == null) {
+            record(SendAttempt("位置", "-", false, "没有定位：室内/未授权。请用「手动坐标」发送"))
+            return
+        }
+        sendPosition(destination, loc.latitude, loc.longitude)
+    }
+
+    /** 每隔 [intervalMs] 毫秒取一次当前位置并发送，直到 stopSharing()。 */
+    fun startSharing(destination: Int, intervalMs: Long = 5_000L) {
+        if (_state.value.sharing) return
+        _state.value = _state.value.copy(sharing = true)
+        sharingJob = viewModelScope.launch {
+            while (isActive) {
+                sendCurrentPosition(destination)
+                delay(intervalMs)
+            }
+        }
+    }
+
+    fun stopSharing() {
+        sharingJob?.cancel()
+        sharingJob = null
+        _state.value = _state.value.copy(sharing = false)
+    }
+
+    private fun lastKnownLocation(): Location? {
+        val lm = getApplication<Application>().getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return null
+        val candidates = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .mapNotNull { provider ->
+                runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+            }
+        val best = candidates.maxByOrNull { it.time } ?: return null
+        // 超过 5 分钟算过期，别把陈旧坐标当成当前位置
+        return best.takeIf { System.currentTimeMillis() - it.time < 300_000L }
     }
 
     /** 造一条协议合法的 DATA 帧（位置）喂给解析器，用来在没有板子时验界面。 */
