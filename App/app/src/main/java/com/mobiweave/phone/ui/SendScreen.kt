@@ -40,10 +40,18 @@ fun SendScreen(
     state: UiState,
     onSendSubmit: (Int, String) -> Unit,
     onSendPlaintext: (Int, String) -> Unit,
+    onSendPosition: (Int, Double, Double) -> Unit,
+    onSendCurrent: (Int) -> Unit,
+    onStartSharing: (Int) -> Unit,
+    onStopSharing: () -> Unit,
 ) {
     var destText by remember { mutableStateOf("3") }
     var body by remember { mutableStateOf("A1 你好") }
+    var latText by remember { mutableStateOf("31.2304") }
+    var lonText by remember { mutableStateOf("121.4737") }
     val dest = destText.trim().toIntOrNull()
+    val lat = latText.trim().toDoubleOrNull()
+    val lon = lonText.trim().toDoubleOrNull()
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState()),
@@ -121,6 +129,70 @@ fun SendScreen(
                         color = RED,
                     )
                 }
+            }
+        }
+
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text("发送位置（payload_type = 2，8 字节）", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = latText,
+                        onValueChange = { latText = it.take(12) },
+                        label = { Text("纬度") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = lonText,
+                        onValueChange = { lonText = it.take(12) },
+                        label = { Text("经度") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { dest?.let { onSendCurrent(it) } },
+                        enabled = dest != null && dest > 0 && dest < 0xFFFF,
+                    ) { Text("取当前位置并发送") }
+
+                    Button(
+                        onClick = { dest?.let { d -> lat?.let { la -> lon?.let { lo -> onSendPosition(d, la, lo) } } } },
+                        enabled = dest != null && dest > 0 && dest < 0xFFFF &&
+                            lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0,
+                    ) { Text("发送此坐标") }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.sharing) {
+                        Button(onClick = onStopSharing) { Text("停止共享") }
+                    } else {
+                        OutlinedButton(
+                            onClick = { dest?.let { onStartSharing(it) } },
+                            enabled = dest != null && dest > 0 && dest < 0xFFFF,
+                        ) { Text("持续共享位置（每 5 秒）") }
+                    }
+                }
+
+                if (state.lastLocation != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "上次发送坐标：${state.lastLocation}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    "室内或未授权时「取当前位置」会失败，用「发送此坐标」手动给。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
