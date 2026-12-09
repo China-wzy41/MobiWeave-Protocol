@@ -31,9 +31,10 @@ private val AMBER = Color(0xFFFBBF24)
 private val RED = Color(0xFFF87171)
 
 /**
- * 联调面板：把「两条写入路径」都试一遍，好让联调时能分清是手机发错了还是固件收错了。
+ * 发送页：位置（payload_type=2）与短文字（payload_type=1）都走提交帧。
  *
- * 正式的发送侧（取本机坐标 → 发送）由另一位队友做，这里只是固定文本的验证入口。
+ * 另留一个「纯文本」入口，用于兼容 nRF Connect 那种不带帧头直接打字的老用法；
+ * 它需要先写目的节点特征，所以在 BleClient 里单独做了排队。
  */
 @Composable
 fun SendScreen(
@@ -225,11 +226,12 @@ fun SendScreen(
 
         Card {
             Column(Modifier.padding(12.dp)) {
-                Text("这一版还缺什么", fontWeight = FontWeight.Bold)
+                Text("关于发送", fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "正式发送侧（手机取自己的坐标 → 组帧 → 发出去）由队友做，合并点就是 protocol/Submission.kt。\n" +
-                        "这里两个按钮用的是固定文本，只为了验证固件那两条路径通不通。",
+                    "位置走正文那条「提交帧」路径：8 字节经纬度，payload_type=2。" +
+                        "文本也是提交帧，payload_type=1。\n" +
+                        "「纯文本」按钮保留，是为了兼容 nRF Connect 那种直接打字的老用法。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
