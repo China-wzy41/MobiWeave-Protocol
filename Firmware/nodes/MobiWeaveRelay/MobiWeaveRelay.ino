@@ -18,7 +18,7 @@ static mw::StreamParser parser;
 static mw::StreamParser::Stats parserReported;
 static uint64_t parserReportAt=0;
 static mw::ConsoleInput consoleInput;
-static uint64_t lastByteMs=0, rxBytes=0, txBytes=0, nextStats=0, maxLoopUs=0;
+static uint64_t lastByteMs=0, rxBytes=0, txBytes=0, maxLoopUs=0;
 static std::atomic<uint32_t> uartErrors{0};
 static uint32_t lastUartErrors=0;
 static bool radioStarted=false;
@@ -219,7 +219,7 @@ void setup() {
   showConfig(); showRoutes(); help();
   if(config::local.bleName) { node.beginBoot(reserveBootCounter()); phone::begin(submitPhone); }
   else diag::event("BLE_DISABLED","reason=PURE_RELAY");
-  nextStats=diag::nowMs()+mw::kStatsPeriodMs;
+  diag::event("LOG_MODE","mode=EVENTS periodic_stats=off manual_status=status");
 }
 void loop() {
   const uint64_t started=uint64_t(esp_timer_get_time());
@@ -255,7 +255,6 @@ void loop() {
     consoleInput.feed(char(b),diag::nowMs(),command);
   }
   consoleInput.poll(diag::nowMs(),command);
-  if(now>=nextStats) { showStats(); nextStats=now+mw::kStatsPeriodMs; }
   diag::drain();
   const uint64_t duration=uint64_t(esp_timer_get_time())-started;
   if(duration>maxLoopUs) maxLoopUs=duration;
