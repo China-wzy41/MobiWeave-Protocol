@@ -21,7 +21,7 @@ class NodePort {
 
 class RelayNode {
  public:
-  enum class State { Ready, WaitingAck, Phone, Retained, Expired };
+  enum class State { Ready, WaitingAck, ForwardRetryWait, Phone, Retained, Expired };
   struct Stats {
     uint64_t rxData=0, rxAck=0, overheard=0, rejected=0, accepted=0, duplicates=0;
     uint64_t created=0, txData=0, retries=0, timeouts=0, confirmed=0, peerBusy=0;
@@ -34,6 +34,7 @@ class RelayNode {
     uint64_t storedAt=0, readyAt=0, phoneReportAt=0;
     State state=State::Ready;
     unsigned attempts=0;
+    unsigned roundAttempts=0;
     int lastPhoneResult=-1;
   };
   RelayNode(NodeProfile local, RoutingTable routes, NodePort& port)

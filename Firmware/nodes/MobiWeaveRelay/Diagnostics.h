@@ -2,7 +2,7 @@
 #include "mw_wire.h"
 #include <cstdint>
 namespace diag {
-constexpr const char* kVersion="1.1.1-phoneframe";
+constexpr const char* kVersion="1.1.2-relay-retry";
 void begin();
 void event(const char* name,const char* format,...) __attribute__((format(printf,2,3)));
 inline void event(const char* name) { event(name,"%s",""); }

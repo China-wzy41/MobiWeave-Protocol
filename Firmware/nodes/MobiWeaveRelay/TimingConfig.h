@@ -15,6 +15,7 @@ constexpr uint32_t kOverhearGuardMs = 800;
 constexpr uint32_t kStreamIdleMs = 1000;
 constexpr uint32_t kRetryBackoffMs = 200;
 constexpr uint8_t kMaxAttempts = 3;
+constexpr uint32_t kForwardRetryDelayMs = 5000;
 // Full immutable content is kept for exact duplicate/conflict checks. Never
 // evict a live record to make room: a full cache returns BUSY explicitly.
 constexpr size_t kCacheSlots = 256;

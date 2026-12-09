@@ -38,7 +38,8 @@ bool sameContent(const DataFrame& a, const DataFrame& b) {
       std::memcmp(a.payload,b.payload,a.payloadLen)==0;
 }
 bool active(RelayNode::State s) {
-  return s==RelayNode::State::Ready || s==RelayNode::State::WaitingAck || s==RelayNode::State::Phone;
+  return s==RelayNode::State::Ready || s==RelayNode::State::WaitingAck ||
+         s==RelayNode::State::ForwardRetryWait || s==RelayNode::State::Phone;
 }
 }  // namespace
 
@@ -78,6 +79,7 @@ const char* RelayNode::stateName(State s) {
   switch(s) {
     case State::Ready: return "READY";
     case State::WaitingAck: return "WAIT_ACK";
+    case State::ForwardRetryWait: return "FORWARD_RETRY_WAIT";
     case State::Phone: return "WAIT_PHONE";
     case State::Retained: return "RETAINED";
     case State::Expired: return "EXPIRED_RECORD";
@@ -246,7 +248,7 @@ uint32_t RelayNode::backoff(const Entry& e) const {
   uint32_t x=e.data.id.boot ^ (e.data.id.seq*2654435761u) ^
       (uint32_t(local_.id)*2246822519u) ^ (e.attempts*3266489917u);
   x^=x>>16;
-  const uint32_t window=1000u*(e.attempts ? e.attempts : 1u);
+  const uint32_t window=1000u*(e.roundAttempts ? e.roundAttempts : 1u);
   return kRetryBackoffMs+(x%window);
 }
 void RelayNode::send(Entry& e,uint64_t now) {
@@ -254,6 +256,7 @@ void RelayNode::send(Entry& e,uint64_t now) {
   ++d.hopCount; d.ageMs+=static_cast<uint32_t>(now-e.storedAt);
   uint8_t wire[kFrameMax]; const size_t len=encodeData(d,wire,sizeof(wire));
   ++e.attempts;
+  ++e.roundAttempts;
   if(e.attempts>1) ++stats_.retries;
   const bool sent=len && port_.writeRadio(wire,len);
   if(sent) ++stats_.txData; else ++stats_.ioErrors;
@@ -285,9 +288,22 @@ void RelayNode::poll(uint64_t now) {
       ++stats_.timeouts; port_.trace("ACK_TIMEOUT",e.data,e.attempts);
       e.state=State::Ready; e.readyAt=now+backoff(e);
     }
+    if(e.state==State::ForwardRetryWait && now>=e.readyAt) {
+      e.state=State::Ready;
+      e.roundAttempts=0;
+    }
     if(e.state!=State::Ready) continue;
-    if(e.attempts>=kMaxAttempts) {
-      e.state=State::Retained; ++stats_.retryLimit; port_.trace("RETRY_LIMIT",e.data,e.attempts); continue;
+    if(e.roundAttempts>=kMaxAttempts) {
+      ++stats_.retryLimit;
+      port_.trace("RETRY_LIMIT",e.data,e.attempts);
+      if(e.data.id.source==local_.id) {
+        e.state=State::Retained;
+      } else {
+        e.state=State::ForwardRetryWait;
+        e.readyAt=now+kForwardRetryDelayMs;
+        port_.trace("FORWARD_RETRY_SCHEDULED",e.data,e.attempts);
+      }
+      continue;
     }
     if(now<e.readyAt) continue;
     if(!next || e.data.priority>next->data.priority) next=&e;
