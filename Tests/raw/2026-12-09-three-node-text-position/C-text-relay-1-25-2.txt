@@ -1,0 +1,7 @@
+ms=1176297 log=50 node=2 event=QUEUED_FOR_FORWARD id=1/25/2 dst=3 link=1>2 next=3 hops=1/2 age_ms=1 ttl_ms=60000 priority=0 payload=4 type=1 bytes=4 attempt=0
+ms=1176297 log=51 node=2 event=PAYLOAD id=1/25/2 type=1 bytes=4 text="text"
+ms=1176297 log=52 node=2 event=ACK_QUEUED id=1/25/2 link=2>1 status=ACCEPTED status_code=0
+ms=1176317 log=53 node=2 event=ACK_TX id=1/25/2 link=2>1 status=ACCEPTED status_code=0
+ms=1176591 log=54 node=2 event=DATA_TX id=1/25/2 dst=3 link=2>3 next=3 hops=2/2 age_ms=295 ttl_ms=60000 priority=0 payload=4 type=1 bytes=4 attempt=1
+ms=1176956 log=55 node=2 event=ACK_RX id=1/25/2 link=3>2 status=ACCEPTED status_code=0
+ms=1176956 log=56 node=2 event=HOP_CONFIRMED id=1/25/2 dst=3 link=1>2 next=3 hops=1/2 age_ms=1 ttl_ms=60000 priority=0 payload=4 type=1 bytes=4 attempt=1
