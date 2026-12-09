@@ -115,7 +115,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
         Column(Modifier.padding(padding).fillMaxSize()) {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("接收") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("发送（联调）") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("发送") })
             }
             when (tab) {
                 0 -> ReceiveScreen(
@@ -142,15 +142,3 @@ private fun AppRoot(vm: ReceiveViewModel) {
     }
 }
 
-@Composable
-private fun Placeholder() {
-    Column(Modifier.padding(24.dp)) {
-        Text("发送界面还没接。", fontWeight = FontWeight.Bold)
-        Text(
-            "按分工，取本机坐标并写进节点由另一位负责；两边共用 protocol/ 包（V1 帧编解码），" +
-                "合并时把这个 Tab 换成 SendScreen 就行。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
