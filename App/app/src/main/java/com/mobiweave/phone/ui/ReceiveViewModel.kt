@@ -16,6 +16,7 @@ import com.mobiweave.phone.protocol.MwFrameAssembler
 import com.mobiweave.phone.protocol.MwFrameCodec
 import com.mobiweave.phone.protocol.MwSpec
 import com.mobiweave.phone.data.CsvExporter
+import com.mobiweave.phone.data.V1LogExporter
 import com.mobiweave.phone.data.MessageStore
 import com.mobiweave.phone.data.SessionRecord
 import com.mobiweave.phone.data.SqliteMessageStore
@@ -73,6 +74,17 @@ data class PeerPosition(
     }
 }
 
+/** 集合点（payload_type=3）：与位置同编码，但语义是「指定的集合地点」。 */
+data class RallyPoint(
+    val sourceId: Int,
+    val lat: Double,
+    val lon: Double,
+    val receivedAt: Long,
+    val ageMs: Long,
+    val lifetimeMs: Long,
+    val viaSender: Int,
+)
+
 enum class PositionState { FRESH, STALE, EXPIRED }
 
 data class TextMessage(
@@ -107,6 +119,7 @@ data class UiState(
     val peersFound: List<BleClient.Peer> = emptyList(),
     val positions: List<PeerPosition> = emptyList(),
     val texts: List<TextMessage> = emptyList(),
+    val rallyPoints: List<RallyPoint> = emptyList(),
     val acks: List<AckRecord> = emptyList(),
     val log: List<LogLine> = emptyList(),
     val problems: List<String> = emptyList(),
@@ -139,6 +152,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
 
     private val positions = LinkedHashMap<Int, PeerPosition>()
     private val texts = ArrayList<TextMessage>()
+    private val rallies = LinkedHashMap<String, RallyPoint>()
     private val acks = ArrayList<AckRecord>()
     private val log = ArrayDeque<LogLine>()
     private val problems = ArrayDeque<String>()
@@ -438,6 +452,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(
             positions = positions.values.sortedBy { it.sourceId },
             texts = texts.toList(),
+            rallyPoints = rallies.values.sortedBy { it.sourceId },
             acks = acks.toList(),
             log = log.toList(),
             problems = problems.toList(),
@@ -474,6 +489,27 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     "节点${frame.sourceId} 位置 %.6f, %.6f（age %d ms，%d 跳）".format(
                         pos.lat, pos.lon, frame.ageMs, frame.hopCount,
                     ),
+                )
+            }
+            MwSpec.PAYLOAD_RALLY -> {
+                val p = PositionPayload.decode(frame.payload)
+                if (p == null) {
+                    addProblem("集合点载荷不合法（长度 ${frame.payload.size} 字节，要求 8）：已拒收")
+                    return
+                }
+                rallies["${frame.sourceId}-${frame.messageId}"] = RallyPoint(
+                    sourceId = frame.sourceId,
+                    lat = p.lat,
+                    lon = p.lon,
+                    receivedAt = now,
+                    ageMs = frame.ageMs,
+                    lifetimeMs = frame.lifetimeMs,
+                    viaSender = frame.senderId,
+                )
+                persist(frame, now)
+                addLog(
+                    LogLine.Level.INFO,
+                    "节点${frame.sourceId} 集合点 %.6f, %.6f".format(p.lat, p.lon),
                 )
             }
             MwSpec.PAYLOAD_TEXT -> {
@@ -527,6 +563,24 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         addLog(LogLine.Level.INFO, "已导出 ${rows.size} 条到 ${file.name}")
         file
     }.onFailure { addLog(LogLine.Level.WARN, "导出失败：${it.message}") }.getOrNull()
+
+    /** 导出日志 V1 的 JSONL（channel="ble"）。文件同样落在外部私有目录。 */
+    fun exportJsonl(appVersion: String?): File? = runCatching {
+        val msgs = store.recentMessages(MAX_EXPORT)
+        val acks = store.recentAcks(MAX_EXPORT)
+        val runId = "app-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.CHINA).format(Date())
+        val text = V1LogExporter.export(msgs, acks, runId, appVersion)
+        if (text.isEmpty()) {
+            addLog(LogLine.Level.WARN, "本地库没有可导出的记录")
+            return@runCatching null
+        }
+        val dir = getApplication<Application>().getExternalFilesDir(null)
+            ?: getApplication<Application>().filesDir
+        val file = File(dir, "mobiweave-$runId.jsonl")
+        file.writeText(text, Charsets.UTF_8)
+        addLog(LogLine.Level.INFO, "已导出 ${text.lines().size - 1} 条日志到 ${file.name}")
+        file
+    }.onFailure { addLog(LogLine.Level.WARN, "导出 JSONL 失败：${it.message}") }.getOrNull()
 
     private fun isValidUtf8(bytes: ByteArray): Boolean = try {
         String(bytes, Charsets.UTF_8).toByteArray(Charsets.UTF_8).contentEquals(bytes)

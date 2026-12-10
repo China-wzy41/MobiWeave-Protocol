@@ -29,6 +29,8 @@ object MwSpec {
 
     const val PAYLOAD_TEXT = 1
     const val PAYLOAD_POSITION = 2
+    /** 集合点：与位置同编码（8 字节 lat_e7/lon_e7，WGS-84），语义不同。2026-12-10 冻结。 */
+    const val PAYLOAD_RALLY = 3
     const val POSITION_PAYLOAD_LEN = 8
 
     /** 地址 0 与 65535 是保留值，不能当作有效节点编号。 */
