@@ -32,9 +32,9 @@
 | result | string | OK / REJECTED / RETRY / FAILED / INFO |
 | reason | string 或 null | result=OK 时必须为 null；REJECTED / RETRY / FAILED 必须使用原因码；INFO 为 null |
 | details | object | 事件参数；无附加信息用 {} |
-| channel | string | 事件所属物理通道：`uart0` 为 USB 调试口，`uart1` 为 LoRa 串口，其他通道另行约定。对 DATA_TX、ACK_TX、MESSAGE_FORWARDED、DATA_RX、ACK_RX、FRAME_REJECTED、STREAM_TIMEOUT、LINK_UP、LINK_DOWN 必填；其余事件可省略 |
+| channel | string | 事件所属物理通道：`uart0` 为 USB 调试口，`uart1` 为 LoRa 串口，`ble` 为手机与节点之间的 BLE 链路，其他通道另行约定。对 DATA_TX、ACK_TX、MESSAGE_FORWARDED、DATA_RX、ACK_RX、FRAME_REJECTED、STREAM_TIMEOUT、LINK_UP、LINK_DOWN 必填；其余事件可省略 |
 
-channel 用于把事件归属到某一对节点/某一条串口。多串口上位机必须据此区分，不能只按 COM 口顺序猜。channel 不是 node_id，也不是模块地址。
+channel 标记事件实际发生的通信通道。手机向节点写入和手机收到节点通知可记为 `ble`，前提是该事件符合相应的事件定义。同一条消息的 LoRa 串口收发仍记 `uart1`，即使该日志后来通过 USB 导出。读取端按通道区分链路，BLE 收发成功不计为 LoRa 链路成功。节点编号和模块地址由各自的字段记录。
 
 message_id 中 source_id 为 1～65534，boot_counter、sequence 为 1～4294967295。日志编号本身不代替持久化消息编号方案。
 
@@ -134,3 +134,5 @@ details 可增加 radio_config 对象，记录实际频段、信道、速率等�
 - 新增 `examples/log-v1-extra.jsonl` 覆盖缺失事件，新增 `tools/mwlog_check.py` 做机器校验。
 
 以上改动尚未被任何已实现代码使用，因此不构成破坏性变更；一旦板端开始输出，后续修改必须按第 6 节升版本。
+
+2026-12-10：现有 channel 字段增加 ble，沿用 format_version=1。既有 uart0、uart1 的含义与必填事件规则继续适用。
