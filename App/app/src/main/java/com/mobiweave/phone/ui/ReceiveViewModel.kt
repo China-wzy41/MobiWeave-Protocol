@@ -15,7 +15,15 @@ import com.mobiweave.phone.protocol.MwFrame
 import com.mobiweave.phone.protocol.MwFrameAssembler
 import com.mobiweave.phone.protocol.MwFrameCodec
 import com.mobiweave.phone.protocol.MwSpec
+import com.mobiweave.phone.data.CsvExporter
+import com.mobiweave.phone.data.MessageStore
+import com.mobiweave.phone.data.SessionRecord
+import com.mobiweave.phone.data.SqliteMessageStore
+import com.mobiweave.phone.data.StoredAck
+import com.mobiweave.phone.data.StoredMessage
+import com.mobiweave.phone.protocol.PositionPayload
 import com.mobiweave.phone.protocol.Submission
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -122,6 +130,8 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
 
     private val ble = BleClient(app)
     private val assembler = MwFrameAssembler()
+    private val store: MessageStore = SqliteMessageStore(app)
+    private var currentBoard: String? = null
     private var sharingJob: Job? = null
 
     private val _state = MutableStateFlow(UiState())
@@ -141,7 +151,11 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(ble = s)
                 when (s) {
                     is BleClient.State.Connecting -> addLog(LogLine.Level.INFO, "正在连接 ${s.address}")
-                    is BleClient.State.Connected -> addLog(LogLine.Level.INFO, "已连接，MTU=${s.mtu}")
+                    is BleClient.State.Connected -> {
+                        currentBoard = s.name
+                        addLog(LogLine.Level.INFO, "已连接 ${s.name ?: s.address}，MTU=${s.mtu}")
+                        store.beginSession(SessionRecord(s.name, System.currentTimeMillis(), s.mtu))
+                    }
                     is BleClient.State.Failed -> addLog(LogLine.Level.ERROR, s.reason)
                     else -> Unit
                 }
@@ -171,6 +185,54 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(now = System.currentTimeMillis())
             }
         }
+        viewModelScope.launch { loadHistory() }
+    }
+
+    /** 开机把库里的历史读回来：位置取每个来源节点最新的一条，文字取最近 50 条。 */
+    private fun loadHistory() {
+        runCatching {
+            store.prune(KEEP_DAYS, MAX_ROWS)
+            val stored = store.recentMessages(300)
+            // 位置：按来源节点只保留最新的那条
+            stored.filter { it.payloadType == MwSpec.PAYLOAD_POSITION }
+                .sortedByDescending { it.receivedAt }
+                .forEach { m ->
+                    if (positions.containsKey(m.messageId.sourceId)) return@forEach
+                    val pos = PositionPayload.decode(m.payload) ?: return@forEach
+                    positions[m.messageId.sourceId] = PeerPosition(
+                        sourceId = m.messageId.sourceId,
+                        lat = pos.lat,
+                        lon = pos.lon,
+                        receivedAt = m.receivedAt,
+                        ageMs = m.ageMs,
+                        lifetimeMs = m.lifetimeMs,
+                        priority = m.priority,
+                        hopCount = m.hopCount,
+                        hopLimit = m.hopLimit,
+                        viaSender = m.senderId,
+                        samples = 1,
+                    )
+                }
+            // 文字：时间正序
+            stored.filter { it.payloadType == MwSpec.PAYLOAD_TEXT }
+                .sortedBy { it.receivedAt }
+                .forEach { m ->
+                    val text = runCatching { String(m.payload, Charsets.UTF_8) }.getOrNull() ?: return@forEach
+                    texts.add(
+                        TextMessage(m.messageId.sourceId, m.destinationId, m.messageId, text, m.receivedAt, m.hopCount),
+                    )
+                }
+            if (stored.isNotEmpty()) {
+                addLog(
+                    LogLine.Level.INFO,
+                    "从本地库恢复 ${positions.size} 个节点位置、${texts.size} 条文字",
+                )
+                _state.value = _state.value.copy(
+                    positions = positions.values.sortedBy { it.sourceId },
+                    texts = texts.toList(),
+                )
+            }
+        }.onFailure { addLog(LogLine.Level.WARN, "读本地库失败：${it.message}") }
     }
 
     // ---------------- 对外动作 ----------------
@@ -353,6 +415,18 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             is MwFrame.Data -> handleData(frame, now)
             is MwFrame.Ack -> {
                 acks.add(AckRecord(frame.senderId, frame.messageId, frame.status, now))
+                runCatching {
+                    store.saveAck(
+                        StoredAck(
+                            peerId = frame.senderId,
+                            messageId = frame.messageId,
+                            status = frame.status.code,
+                            statusText = frame.status.text,
+                            receivedAt = now,
+                            boardName = currentBoard,
+                        ),
+                    )
+                }
                 if (acks.size > 30) acks.removeAt(0)
                 addLog(
                     LogLine.Level.INFO,
@@ -394,6 +468,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     viaSender = frame.senderId,
                     samples = (prev?.samples ?: 0) + 1,
                 )
+                persist(frame, now)
                 addLog(
                     LogLine.Level.INFO,
                     "节点${frame.sourceId} 位置 %.6f, %.6f（age %d ms，%d 跳）".format(
@@ -409,6 +484,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 texts.add(TextMessage(frame.sourceId, frame.destinationId, frame.messageId, text, now, frame.hopCount))
                 if (texts.size > 50) texts.removeAt(0)
+                persist(frame, now)
                 addLog(LogLine.Level.INFO, "节点${frame.sourceId} 文字：$text")
             }
             else -> {
@@ -417,10 +493,54 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 收到一条合法消息就写进本地库；写失败只记日志，不影响界面显示。 */
+    private fun persist(frame: MwFrame.Data, now: Long) {
+        runCatching {
+            store.saveMessage(
+                StoredMessage(
+                    messageId = frame.messageId,
+                    senderId = frame.senderId,
+                    receiverId = frame.receiverId,
+                    destinationId = frame.destinationId,
+                    priority = frame.priority,
+                    ageMs = frame.ageMs,
+                    lifetimeMs = frame.lifetimeMs,
+                    hopCount = frame.hopCount,
+                    hopLimit = frame.hopLimit,
+                    payloadType = frame.payloadType,
+                    payload = frame.payload,
+                    boardName = currentBoard,
+                    receivedAt = now,
+                ),
+            )
+        }.onFailure { addLog(LogLine.Level.WARN, "写本地库失败：${it.message}") }
+    }
+
+    /** 把库里最近的消息导成 CSV，返回文件；失败返回 null。 */
+    fun exportCsv(): File? = runCatching {
+        val rows = store.recentMessages(MAX_EXPORT)
+        // 优先写到外部私有目录：插 USB 就能拷出来，不用配 FileProvider
+        val dir = getApplication<Application>().getExternalFilesDir(null)
+            ?: getApplication<Application>().filesDir
+        val file = File(dir, "mobiweave-${System.currentTimeMillis()}.csv")
+        file.writeText(CsvExporter.export(rows), Charsets.UTF_8)
+        addLog(LogLine.Level.INFO, "已导出 ${rows.size} 条到 ${file.name}")
+        file
+    }.onFailure { addLog(LogLine.Level.WARN, "导出失败：${it.message}") }.getOrNull()
+
     private fun isValidUtf8(bytes: ByteArray): Boolean = try {
         String(bytes, Charsets.UTF_8).toByteArray(Charsets.UTF_8).contentEquals(bytes)
     } catch (_: Exception) {
         false
+    }
+
+    companion object {
+        /** 保留天数：超过就删，避免库无限涨。 */
+        private const val KEEP_DAYS = 7
+        /** 最多保留多少条。 */
+        private const val MAX_ROWS = 5_000
+        /** 单次导出上限。 */
+        private const val MAX_EXPORT = 5_000
     }
 
     private fun addLog(level: LogLine.Level, text: String) {

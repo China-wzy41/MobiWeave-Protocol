@@ -112,6 +112,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
             )
         },
     ) { padding ->
+        val ctx = androidx.compose.ui.platform.LocalContext.current
         Column(Modifier.padding(padding).fillMaxSize()) {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("接收") })
@@ -125,6 +126,14 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     onConnect = vm::connect,
                     onDisconnect = vm::disconnect,
                     onInjectDemo = vm::injectDemo,
+                    onExport = {
+                        val file = vm.exportCsv()
+                        android.widget.Toast.makeText(
+                            ctx,
+                            if (file != null) "已导出：${file.absolutePath}" else "导出失败，看日志",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    },
                     onClearProblems = vm::clearProblems,
                     onShowAllDevices = vm::setShowAllDevices,
                 )
