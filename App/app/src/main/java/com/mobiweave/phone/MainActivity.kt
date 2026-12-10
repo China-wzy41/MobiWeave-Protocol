@@ -134,6 +134,14 @@ private fun AppRoot(vm: ReceiveViewModel) {
                             android.widget.Toast.LENGTH_LONG,
                         ).show()
                     },
+                    onExportJsonl = {
+                        val file = vm.exportJsonl("app-debug")
+                        android.widget.Toast.makeText(
+                            ctx,
+                            if (file != null) "已导出：${file.absolutePath}" else "没有可导出的记录",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    },
                     onClearProblems = vm::clearProblems,
                     onShowAllDevices = vm::setShowAllDevices,
                 )

@@ -49,6 +49,7 @@ fun ReceiveScreen(
     onDisconnect: () -> Unit,
     onInjectDemo: () -> Unit,
     onExport: () -> Unit,
+    onExportJsonl: () -> Unit,
     onClearProblems: () -> Unit,
     onShowAllDevices: (Boolean) -> Unit,
 ) {
@@ -57,7 +58,7 @@ fun ReceiveScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            ConnectionCard(state, onScan, onStopScan, onConnect, onDisconnect, onInjectDemo, onExport, onShowAllDevices)
+            ConnectionCard(state, onScan, onStopScan, onConnect, onDisconnect, onInjectDemo, onExport, onExportJsonl, onShowAllDevices)
         }
 
         if (state.peersFound.isNotEmpty() &&
@@ -249,6 +250,7 @@ private fun ConnectionCard(
     onDisconnect: () -> Unit,
     onInjectDemo: () -> Unit,
     onExport: () -> Unit,
+    onExportJsonl: () -> Unit,
     onShowAllDevices: (Boolean) -> Unit,
 ) {
     Card {
@@ -274,6 +276,7 @@ private fun ConnectionCard(
                 }
                 OutlinedButton(onClick = onInjectDemo) { Text("注入测试帧") }
                 OutlinedButton(onClick = onExport) { Text("导出 CSV") }
+                OutlinedButton(onClick = onExportJsonl) { Text("导出 JSONL") }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -296,6 +299,28 @@ private fun ConnectionCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+/** 集合点（payload_type=3）。协议目前只支持「发布一个坐标」，没有更新/撤销。 */
+@Composable
+private fun RallyCard(state: UiState) {
+    Card {
+        Column(Modifier.padding(12.dp)) {
+            Text("集合点", fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            state.rallyPoints.forEach { r ->
+                val age = (state.now - r.receivedAt + r.ageMs).coerceAtLeast(0)
+                val expired = age >= r.lifetimeMs
+                Text(
+                    "节点 ${r.sourceId}：%.6f, %.6f（经节点 ${r.viaSender}）%s".format(
+                        r.lat, r.lon, if (expired) " · 历史集合点" else "",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (expired) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
     }
 }
