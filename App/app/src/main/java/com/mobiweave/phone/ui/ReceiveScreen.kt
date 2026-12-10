@@ -48,6 +48,7 @@ fun ReceiveScreen(
     onConnect: (String) -> Unit,
     onDisconnect: () -> Unit,
     onInjectDemo: () -> Unit,
+    onExport: () -> Unit,
     onClearProblems: () -> Unit,
     onShowAllDevices: (Boolean) -> Unit,
 ) {
@@ -56,7 +57,7 @@ fun ReceiveScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            ConnectionCard(state, onScan, onStopScan, onConnect, onDisconnect, onInjectDemo, onShowAllDevices)
+            ConnectionCard(state, onScan, onStopScan, onConnect, onDisconnect, onInjectDemo, onExport, onShowAllDevices)
         }
 
         if (state.peersFound.isNotEmpty() &&
@@ -247,6 +248,7 @@ private fun ConnectionCard(
     onConnect: (String) -> Unit,
     onDisconnect: () -> Unit,
     onInjectDemo: () -> Unit,
+    onExport: () -> Unit,
     onShowAllDevices: (Boolean) -> Unit,
 ) {
     Card {
@@ -271,6 +273,7 @@ private fun ConnectionCard(
                     Button(onClick = onScan) { Text("扫描设备") }
                 }
                 OutlinedButton(onClick = onInjectDemo) { Text("注入测试帧") }
+                OutlinedButton(onClick = onExport) { Text("导出 CSV") }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {

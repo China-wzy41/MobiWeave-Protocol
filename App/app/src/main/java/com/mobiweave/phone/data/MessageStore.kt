@@ -1,0 +1,83 @@
+package com.mobiweave.phone.data
+
+import com.mobiweave.phone.protocol.MessageId
+
+/**
+ * 手机本地数据库里存的「一条收到的消息」。
+ *
+ * 字段全部来自协议 V1 的 DATA 帧头/帧体，不是自己编的：
+ * `sender_id` / `receiver_id` 是本跳收发方，`source_id` / `boot_counter` / `sequence`
+ * 是消息唯一编号三元组，后面几个是时效、跳数与载荷。
+ * 只有 `receivedAt` 和 `boardName` 是手机侧补的。
+ *
+ * **载荷存原始字节，不解码**——位置要查的时候从 [payload] 解 8 字节，
+ * 避免「坐标一列、原始帧一列」两份真相打架。
+ */
+data class StoredMessage(
+    val messageId: MessageId,
+    val senderId: Int,
+    val receiverId: Int,
+    val destinationId: Int,
+    val priority: Int,
+    val ageMs: Long,
+    val lifetimeMs: Long,
+    val hopCount: Int,
+    val hopLimit: Int,
+    val payloadType: Int,
+    val payload: ByteArray,
+    /** 这条是从哪块板推过来的（BLE 名，如 MobiWeave-A）。 */
+    val boardName: String?,
+    /** 手机收到它的本地时间（毫秒）。 */
+    val receivedAt: Long,
+) {
+    /** 去重键：同一条消息可能被两块板各推一次，所以带上板名。 */
+    val key: String
+        get() = "${messageId.sourceId}/${messageId.bootCounter}/${messageId.sequence}@${boardName ?: "-"}"
+
+    override fun equals(other: Any?): Boolean =
+        other is StoredMessage && key == other.key && receivedAt == other.receivedAt
+
+    override fun hashCode(): Int = key.hashCode()
+}
+
+/** 本跳确认。注意：ACK 只代表这一跳收到了，不代表对端手机看到。 */
+data class StoredAck(
+    val peerId: Int,
+    val messageId: MessageId,
+    val status: Int,
+    val statusText: String,
+    val receivedAt: Long,
+    val boardName: String?,
+)
+
+/** 一次「手机连上某块板」的会话，等价的就是 log-v1 里的 session 概念。 */
+data class SessionRecord(
+    val boardName: String?,
+    val startedAt: Long,
+    val mtu: Int,
+)
+
+/**
+ * 本地存储的口子。真正的实现是 SQLite；单测用内存实现。
+ * 逻辑（去重、裁剪、导出）都写在这里能被 JVM 单测覆盖，不依赖 Android。
+ */
+interface MessageStore {
+    /** 返回 true 表示新插入，false 表示已存过（同 key 重复）。 */
+    fun saveMessage(message: StoredMessage): Boolean
+
+    fun saveAck(ack: StoredAck)
+
+    fun beginSession(session: SessionRecord): Long
+
+    /** 按收到时间倒序取最近若干条；[payloadType] 为空表示不过滤类型。 */
+    fun recentMessages(limit: Int, payloadType: Int? = null): List<StoredMessage>
+
+    fun recentAcks(limit: Int): List<StoredAck>
+
+    /** 超过保留策略的旧数据删掉，返回删除条数。 */
+    fun prune(keepDays: Int, maxRows: Int): Int
+
+    fun count(): Int
+
+    fun close() {}
+}
