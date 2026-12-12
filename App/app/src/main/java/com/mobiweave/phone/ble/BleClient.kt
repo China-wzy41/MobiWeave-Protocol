@@ -69,6 +69,9 @@ class BleClient(private val context: Context) {
     private val _incoming = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
     val incoming: SharedFlow<ByteArray> = _incoming
 
+    private val _writeErrors = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    /** 写入在 GATT 层失败（例如节点拒绝了这条 ATT 写）。 */
+    val writeErrors: SharedFlow<String> = _writeErrors
     private val _warnings = MutableStateFlow<List<String>>(emptyList())
     val warnings: StateFlow<List<String>> = _warnings
 
@@ -318,7 +321,11 @@ class BleClient(private val context: Context) {
     }
 
     private fun onWriteCallback(status: Int) {
-        if (status != BluetoothGatt.GATT_SUCCESS) warn("写入失败，状态码 $status")
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            val text = "节点拒绝了这次写入（GATT 状态码 $status）——常见原因是固件不支持该载荷类型"
+            warn(text)
+            _writeErrors.tryEmit(text)
+        }
         synchronized(writeLock) {
             writeInFlight = false
             if (writeQueue.isNotEmpty()) writeQueue.removeFirst()

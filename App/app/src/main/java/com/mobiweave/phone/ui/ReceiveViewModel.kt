@@ -182,6 +182,17 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             ble.warnings.collect { list -> list.lastOrNull()?.let { addLog(LogLine.Level.WARN, it) } }
         }
         viewModelScope.launch {
+            ble.writeErrors.collect { text ->
+                addProblem(text)
+                val last = _state.value.lastSend
+                if (last != null && last.ok) {
+                    _state.value = _state.value.copy(
+                        lastSend = last.copy(ok = false, note = "节点拒绝了：$text"),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             ble.incoming.collect { chunk ->
                 val batch = assembler.feed(chunk)
                 batch.frames.forEach(::handleFrame)
