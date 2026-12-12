@@ -128,19 +128,23 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     onInjectDemo = vm::injectDemo,
                     onExport = {
                         val file = vm.exportCsv()
-                        android.widget.Toast.makeText(
-                            ctx,
-                            if (file != null) "已导出：${file.absolutePath}" else "导出失败，看日志",
-                            android.widget.Toast.LENGTH_LONG,
-                        ).show()
+                        if (file != null) {
+                            com.mobiweave.phone.ui.ExportSharer.share(
+                                ctx, file, "text/csv", "分享 CSV",
+                            )
+                        } else {
+                            android.widget.Toast.makeText(ctx, "导出失败，看日志", android.widget.Toast.LENGTH_LONG).show()
+                        }
                     },
                     onExportJsonl = {
                         val file = vm.exportJsonl("app-debug")
-                        android.widget.Toast.makeText(
-                            ctx,
-                            if (file != null) "已导出：${file.absolutePath}" else "没有可导出的记录",
-                            android.widget.Toast.LENGTH_LONG,
-                        ).show()
+                        if (file != null) {
+                            com.mobiweave.phone.ui.ExportSharer.share(
+                                ctx, file, "application/jsonl", "分享 JSONL 日志",
+                            )
+                        } else {
+                            android.widget.Toast.makeText(ctx, "没有可导出的记录", android.widget.Toast.LENGTH_LONG).show()
+                        }
                     },
                     onClearProblems = vm::clearProblems,
                     onShowAllDevices = vm::setShowAllDevices,

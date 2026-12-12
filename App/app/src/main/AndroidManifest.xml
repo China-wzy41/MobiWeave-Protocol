@@ -24,6 +24,17 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MobiWeavePhone">
 
+        <!-- 导出文件要能被「分享」出去：Android 11+ 的 Android/data 目录对文件管理器不可见 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
