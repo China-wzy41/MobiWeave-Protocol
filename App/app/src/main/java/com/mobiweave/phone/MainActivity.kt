@@ -150,6 +150,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     onSendSubmit = vm::sendSubmitFrame,
                     onSendPlaintext = vm::sendPlaintext,
                     onSendPosition = vm::sendPosition,
+                    onSendRally = vm::sendRally,
                     onSendCurrent = vm::sendCurrentPosition,
                     onStartSharing = vm::startSharing,
                     onStopSharing = vm::stopSharing,

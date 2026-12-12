@@ -355,6 +355,25 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(lastLocation = "%.6f, %.6f".format(lat, lon))
     }
 
+    /** 发一个集合点（payload_type=3）：编码与位置相同，语义不同。 */
+    fun sendRally(destination: Int, lat: Double, lon: Double) {
+        val bytes = try {
+            Submission.bytes(Submission.rally(destination, lat, lon))
+        } catch (e: IllegalArgumentException) {
+            record(SendAttempt("集合点", "-", false, e.message ?: "坐标不合法"))
+            return
+        }
+        val ok = ble.writeBytes(bytes)
+        record(
+            SendAttempt(
+                label = "集合点（$destination）",
+                hex = Submission.hex(bytes),
+                ok = ok,
+                note = if (ok) "已写入 RX 特征，等节点 ACK" else "写入失败：看界面上的告警",
+            ),
+        )
+    }
+
     /** 取一次本机位置并发送。没有新鲜定位就报错，让用户走手动坐标。 */
     @SuppressLint("MissingPermission")
     fun sendCurrentPosition(destination: Int) {

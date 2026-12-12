@@ -30,11 +30,17 @@ object Submission {
     fun position(destination: Int, lat: Double, lon: Double): MwFrame.Data =
         build(destination, MwSpec.PAYLOAD_POSITION, PositionPayload.encode(GeoPosition(lat, lon)))
 
+    /** 集合点提交。编码与位置相同（8 字节 WGS-84），但 payload_type=3，语义是「指定集合地点」。 */
+    fun rally(destination: Int, lat: Double, lon: Double): MwFrame.Data =
+        build(destination, MwSpec.PAYLOAD_RALLY, PositionPayload.encode(GeoPosition(lat, lon)))
+
     /** 通用构造：身份字段全填 0，由节点覆盖。 */
     fun build(destination: Int, payloadType: Int, payload: ByteArray): MwFrame.Data {
-        require(payloadType == MwSpec.PAYLOAD_TEXT || payloadType == MwSpec.PAYLOAD_POSITION) {
-            "不支持的载荷类型 $payloadType"
-        }
+        require(
+            payloadType == MwSpec.PAYLOAD_TEXT ||
+                payloadType == MwSpec.PAYLOAD_POSITION ||
+                payloadType == MwSpec.PAYLOAD_RALLY,
+        ) { "不支持的载荷类型 $payloadType" }
         require(payload.size <= MwSpec.PAYLOAD_MAX) { "载荷 ${payload.size} 字节超过上限" }
         require(destination > 0 && destination < 0xFFFF) { "目的节点地址 $destination 不合法" }
         return MwFrame.Data(

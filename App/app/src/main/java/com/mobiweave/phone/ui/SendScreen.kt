@@ -42,6 +42,7 @@ fun SendScreen(
     onSendSubmit: (Int, String) -> Unit,
     onSendPlaintext: (Int, String) -> Unit,
     onSendPosition: (Int, Double, Double) -> Unit,
+    onSendRally: (Int, Double, Double) -> Unit,
     onSendCurrent: (Int) -> Unit,
     onStartSharing: (Int) -> Unit,
     onStopSharing: () -> Unit,
@@ -167,6 +168,12 @@ fun SendScreen(
                         enabled = dest != null && dest > 0 && dest < 0xFFFF &&
                             lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0,
                     ) { Text("发送此坐标") }
+
+                    Button(
+                        onClick = { dest?.let { d -> lat?.let { la -> lon?.let { lo -> onSendRally(d, la, lo) } } } },
+                        enabled = dest != null && dest > 0 && dest < 0xFFFF &&
+                            lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0,
+                    ) { Text("发送集合点") }
                 }
 
                 Spacer(Modifier.height(8.dp))
