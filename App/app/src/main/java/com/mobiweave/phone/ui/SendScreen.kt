@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mobiweave.phone.ble.BleClient
 
 private val GREEN = Color(0xFF4ADE80)
 private val AMBER = Color(0xFFFBBF24)
@@ -51,6 +53,17 @@ fun SendScreen(
     var body by remember { mutableStateOf("A1 你好") }
     var latText by remember { mutableStateOf("31.2304") }
     var lonText by remember { mutableStateOf("121.4737") }
+
+    // 连上哪块板，默认就发给对面那块：A→3、B→1。
+    // 之前固定写 3，连在 B 上时等于「发给 B 自己」，节点会按 NoRoute 拒掉。
+    val connectedName = (state.ble as? BleClient.State.Connected)?.name
+    LaunchedEffect(connectedName) {
+        when {
+            connectedName?.endsWith("MobiWeave-A") == true -> destText = "3"
+            connectedName?.endsWith("MobiWeave-B") == true -> destText = "1"
+        }
+    }
+
     val dest = destText.trim().toIntOrNull()
     val lat = latText.trim().toDoubleOrNull()
     val lon = lonText.trim().toDoubleOrNull()
@@ -106,6 +119,13 @@ fun SendScreen(
                         label = { Text("内容（≤132 字节）") },
                         singleLine = true,
                         modifier = Modifier.weight(2f),
+                    )
+                }
+                if (connectedName != null) {
+                    Text(
+                        "当前连的是 $connectedName，默认发给 $destText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
