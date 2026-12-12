@@ -266,6 +266,7 @@ private fun ConnectionCard(
             Text(label, color = color, fontWeight = FontWeight.Bold)
 
             Spacer(Modifier.height(8.dp))
+            // 一行放四个按钮会在窄屏上把最后一个挤出屏幕，所以分两行
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (state.ble is BleClient.State.Connected || state.ble is BleClient.State.Connecting) {
                     OutlinedButton(onClick = onDisconnect) { Text("断开") }
@@ -275,6 +276,9 @@ private fun ConnectionCard(
                     Button(onClick = onScan) { Text("扫描设备") }
                 }
                 OutlinedButton(onClick = onInjectDemo) { Text("注入测试帧") }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onExport) { Text("导出 CSV") }
                 OutlinedButton(onClick = onExportJsonl) { Text("导出 JSONL") }
             }
