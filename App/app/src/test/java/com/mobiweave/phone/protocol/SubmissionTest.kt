@@ -2,6 +2,7 @@ package com.mobiweave.phone.protocol
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -99,5 +100,42 @@ class SubmissionTest {
     fun `十六进制输出便于贴到串口工具`() {
         val bytes = Submission.bytes(Submission.text(destination = 3, text = "A"))
         assertTrue(Submission.hex(bytes).startsWith("A5 5A 01 01"))
+    }
+    // 集合点提交帧（payload_type=3）的黄金向量，由仓库参考实现 tools/mwframe.py 生成：
+    // 目的地 3、身份字段全 0、坐标 31.2304/121.4737。
+    private val rallyGolden = hex(
+        "A5 5A 01 01 24 00 00 00 00 00 00 " +
+            "00 03 00 00 00 00 00 00 00 00 00 " +
+            "00 00 00 00 00 00 00 00 00 00 00 " +
+            "03 80 61 9D 12 68 6A 67 48 6E 74 ",
+    )
+
+    @Test
+    fun `集合点提交帧与参考实现逐字节一致`() {
+        val bytes = Submission.bytes(Submission.rally(3, 31.2304, 121.4737))
+        assertEquals(44, bytes.size)
+        assertArrayEquals(rallyGolden, bytes)
+    }
+
+    @Test
+    fun `集合点载荷类型是3`() {
+        val frame = Submission.rally(3, 31.2304, 121.4737)
+        assertEquals(3, frame.payloadType)
+        assertEquals(8, frame.payload.size)
+        assertEquals(3, frame.destinationId)
+        // 身份字段必须全 0，由节点覆盖
+        assertEquals(0, frame.senderId)
+        assertEquals(0, frame.sourceId)
+        assertEquals(0L, frame.messageId.bootCounter)
+    }
+
+    @Test
+    fun `集合点坐标越界被拒`() {
+        try {
+            Submission.rally(3, 91.0, 121.4737)
+            fail("纬度 91 应该被拒")
+        } catch (_: IllegalArgumentException) {
+            // 预期
+        }
     }
 }
