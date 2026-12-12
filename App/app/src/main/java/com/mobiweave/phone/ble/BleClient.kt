@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +39,12 @@ class BleClient(private val context: Context) {
         val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
         /** 目的节点特征：两字节小端。只对「纯文本写入」路径生效。 */
         val DEST_UUID: UUID = UUID.fromString("A1270001-6FAB-41A9-BCF1-E8A137970001")
+
+        /**
+         * 组网配置特征（组号 + 角色）。READ|WRITE，12 字节，见 [com.mobiweave.phone.protocol.GroupConfig]。
+         * 固件目前还没有这个特征；没有时 App 会明确提示，而不是假装写成功。
+         */
+        val CONFIG_UUID: UUID = UUID.fromString("A1270001-6FAB-41A9-BCF1-E8A137970002")
         const val REQUESTED_MTU = 247
 
         /** 板子的广播名各家不同：A 那边看到的是 "UART Service"，自己烧的可能是 node-1 / ESP32-S3。 */
@@ -79,6 +86,9 @@ class BleClient(private val context: Context) {
     private var rxChar: BluetoothGattCharacteristic? = null
     private var txChar: BluetoothGattCharacteristic? = null
     private var destChar: BluetoothGattCharacteristic? = null
+    private var configChar: BluetoothGattCharacteristic? = null
+    private var pendingRead: kotlinx.coroutines.CancellableContinuation<ByteArray?>? = null
+    private val writeAcks = kotlinx.coroutines.flow.MutableSharedFlow<Boolean>(extraBufferCapacity = 8)
     private var scanning = false
     private var mtu = 23
 
@@ -166,6 +176,7 @@ class BleClient(private val context: Context) {
         rxChar = null
         txChar = null
         destChar = null
+        configChar = null
         mtu = 23
         _state.value = State.Idle
     }
@@ -205,6 +216,7 @@ class BleClient(private val context: Context) {
             rxChar = service.getCharacteristic(RX_UUID)
             txChar = service.getCharacteristic(TX_UUID)
             destChar = service.getCharacteristic(DEST_UUID)
+            configChar = service.getCharacteristic(CONFIG_UUID)
             val tx = txChar
             if (tx == null) {
                 _state.value = State.Failed("没有 TX 特征，收不到数据")
@@ -232,6 +244,17 @@ class BleClient(private val context: Context) {
             @Suppress("DEPRECATION")
             val value = characteristic.value ?: return
             _incoming.tryEmit(value)
+        }
+
+        override fun onCharacteristicRead(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+            status: Int,
+        ) {
+            val result: ByteArray? = if (status == BluetoothGatt.GATT_SUCCESS) value else null
+            pendingRead?.resumeWith(Result.success(result))
+            pendingRead = null
         }
 
         override fun onCharacteristicWrite(
@@ -321,6 +344,7 @@ class BleClient(private val context: Context) {
     }
 
     private fun onWriteCallback(status: Int) {
+        writeAcks.tryEmit(status == BluetoothGatt.GATT_SUCCESS)
         if (status != BluetoothGatt.GATT_SUCCESS) {
             val text = "节点拒绝了这次写入（GATT 状态码 $status）——常见原因是固件不支持该载荷类型"
             warn(text)
@@ -354,7 +378,70 @@ class BleClient(private val context: Context) {
         }
     }
 
+    /** 固件是否提供了组网配置特征。 */
+    fun hasConfigCharacteristic(): Boolean = configChar != null
+
+    /**
+     * 写入 12 字节组网配置，然后立刻读回比对。
+     *
+     * @return 读回的字节；特征不存在返回 [ConfigWriteResult.Unsupported]，读回失败返回 [ConfigWriteResult.ReadFailed]
+     */
+    suspend fun writeAndReadBackConfig(bytes: ByteArray): ConfigWriteResult {
+        val characteristic = configChar ?: return ConfigWriteResult.Unsupported
+        val g = gatt ?: return ConfigWriteResult.NotConnected
+
+        // 一次只允许一个 GATT 写，所以走队列；等回调确认后再读
+        if (!enqueue(characteristic, bytes, "组网配置")) return ConfigWriteResult.WriteRejected
+        val ack = kotlinx.coroutines.withTimeoutOrNull(2_000) { writeAcks.first() }
+        if (ack != true) return ConfigWriteResult.WriteRejected
+
+        val readBack = readCharacteristic(g, characteristic) ?: return ConfigWriteResult.ReadFailed
+        return ConfigWriteResult.Ok(readBack)
+    }
+
+    /** 单纯读一次配置（用于连接后显示当前状态）。 */
+    suspend fun readConfig(): ByteArray? {
+        val characteristic = configChar ?: return null
+        val g = gatt ?: return null
+        return readCharacteristic(g, characteristic)
+    }
+
+    private suspend fun readCharacteristic(
+        g: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+    ): ByteArray? = kotlinx.coroutines.withTimeoutOrNull(2_000) {
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            pendingRead = cont
+            val issued = try {
+                g.readCharacteristic(characteristic)
+            } catch (e: SecurityException) {
+                false
+            }
+            if (!issued) {
+                pendingRead = null
+                cont.resumeWith(Result.success(null))
+            }
+        }
+    }
+
     private fun warn(message: String) {
         _warnings.value = (_warnings.value + message).takeLast(20)
     }
+}
+/** 写配置 + 读回的结果。 */
+sealed interface ConfigWriteResult {
+    /** 读回成功，带上固件实际存下的 12 字节。 */
+    data class Ok(val readBack: ByteArray) : ConfigWriteResult
+
+    /** 固件没有提供配置特征。 */
+    data object Unsupported : ConfigWriteResult
+
+    /** 没连上。 */
+    data object NotConnected : ConfigWriteResult
+
+    /** 写入被节点拒绝（或超时）。 */
+    data object WriteRejected : ConfigWriteResult
+
+    /** 写入成功但读回失败。 */
+    data object ReadFailed : ConfigWriteResult
 }
