@@ -89,7 +89,7 @@ fun ReceiveScreen(
             }
         }
 
-        item { MapCanvas(state.positions, state.now) }
+        item { MapCanvas(state.positions, state.rallyPoints, state.now) }
 
         item {
             Card {
