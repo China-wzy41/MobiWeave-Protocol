@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  导出文件的共享路径。
+  Android 11 起 Android/data/<包名>/files 对文件管理器和 MTP 基本不可见，
+  所以导出后再补一个「分享」出口：微信/QQ/邮件/网盘都能直接收。
+-->
+<paths>
+    <external-files-path name="exports" path="." />
+    <files-path name="internal_exports" path="." />
+</paths>
