@@ -201,6 +201,12 @@ fun SendScreen(
                     ) { Text("发送集合点") }
                 }
 
+                Text(
+                    "固件暂未支持 payload_type=3，现在发会被节点拒绝（界面会显示原因）；等固件更新后可用。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (state.sharing) {
