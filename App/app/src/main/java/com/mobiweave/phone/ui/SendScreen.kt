@@ -176,23 +176,28 @@ fun SendScreen(
                     )
                 }
 
+                val coordsOk = lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0
+                val destOk = dest != null && dest > 0 && dest < 0xFFFF
+
                 Spacer(Modifier.height(10.dp))
+                // 三个按钮挤一行会把「发送集合点」挤出屏幕，点了像没反应；分两行放
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { dest?.let { onSendCurrent(it) } },
-                        enabled = dest != null && dest > 0 && dest < 0xFFFF,
+                        enabled = destOk,
                     ) { Text("取当前位置并发送") }
 
                     Button(
                         onClick = { dest?.let { d -> lat?.let { la -> lon?.let { lo -> onSendPosition(d, la, lo) } } } },
-                        enabled = dest != null && dest > 0 && dest < 0xFFFF &&
-                            lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0,
+                        enabled = destOk && coordsOk,
                     ) { Text("发送此坐标") }
+                }
 
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { dest?.let { d -> lat?.let { la -> lon?.let { lo -> onSendRally(d, la, lo) } } } },
-                        enabled = dest != null && dest > 0 && dest < 0xFFFF &&
-                            lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0,
+                        enabled = destOk && coordsOk,
                     ) { Text("发送集合点") }
                 }
 
