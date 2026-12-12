@@ -1,0 +1,173 @@
+package com.mobiweave.phone.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mobiweave.phone.protocol.GroupConfig
+
+private val GREEN = Color(0xFF4ADE80)
+private val AMBER = Color(0xFFFBBF24)
+private val RED = Color(0xFFF87171)
+
+/**
+ * 组网配置页：建组（生成 64 位组号）→ 认板（读回板上当前配置）→ 分配角色 → 写入 → 读回比对。
+ *
+ * 写入后必须读回逐字节一致才显示「配置已保存」；不一致就说没保存，不假装成功。
+ */
+@Composable
+fun ConfigScreen(
+    state: UiState,
+    onNewGroup: () -> Unit,
+    onRefresh: () -> Unit,
+    onWrite: (Int, Int) -> Unit,
+) {
+    val cfg = state.config
+    var slot by remember { mutableStateOf(GroupConfig.SLOT_A) }
+    var role by remember { mutableStateOf(GroupConfig.ROLE_MEMBER) }
+
+    val connected = state.ble is com.mobiweave.phone.ble.BleClient.State.Connected
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text("① 建组", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "生成一个 64 位组号。组号只在本机与节点之间使用，不进无线帧（V1 帧没有这个字段）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onNewGroup) { Text("建组（生成组号）") }
+                }
+                cfg.groupId?.let { g ->
+                    Spacer(Modifier.height(8.dp))
+                    Text("当前组号", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        GroupConfig.hex(g),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AMBER,
+                    )
+                }
+            }
+        }
+
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text("② 认板与读回", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    cfg.boardText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onRefresh, enabled = connected) {
+                    Text(if (connected) "重新读回板上配置" else "先连一块板子")
+                }
+            }
+        }
+
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text("③ 分配角色", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text("这块板担任", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(GroupConfig.SLOT_A, GroupConfig.SLOT_C, GroupConfig.SLOT_B).forEach { s ->
+                        FilterChip(
+                            selected = slot == s,
+                            onClick = { slot = s },
+                            label = { Text(GroupConfig.slotLetter(s)) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("组内身份", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(GroupConfig.ROLE_LEADER, GroupConfig.ROLE_MEMBER).forEach { r ->
+                        FilterChip(
+                            selected = role == r,
+                            onClick = { role = r },
+                            label = { Text(GroupConfig.roleName(r)) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "「仅队长发布集合点」就是靠这个身份判断；协议里没有角色字段，所以这条规则要由 App 和节点各自把关。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text("④ 写入并读回", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "写入 12 字节（组号 8 + 槽位 1 + 身份 1 + 版本 1 + 保留 1），随即读回逐字节比对。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { onWrite(slot, role) },
+                    enabled = connected && cfg.groupId != null && !cfg.busy,
+                ) {
+                    Text(if (cfg.busy) "写入中…" else "写入并读回")
+                }
+
+                cfg.message?.let { msg ->
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        msg,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            cfg.saved -> GREEN
+                            msg.startsWith("配置已保存") -> GREEN
+                            cfg.busy -> AMBER
+                            else -> RED
+                        },
+                    )
+                }
+                if (cfg.saved) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "读回与写入逐字节一致，可以换下一块板继续配置。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}

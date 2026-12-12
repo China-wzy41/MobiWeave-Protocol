@@ -8,12 +8,14 @@ import android.location.LocationManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mobiweave.phone.ble.BleClient
+import com.mobiweave.phone.ble.ConfigWriteResult
 import com.mobiweave.phone.protocol.AckStatus
 import com.mobiweave.phone.protocol.GeoPosition
 import com.mobiweave.phone.protocol.MessageId
 import com.mobiweave.phone.protocol.MwFrame
 import com.mobiweave.phone.protocol.MwFrameAssembler
 import com.mobiweave.phone.protocol.MwFrameCodec
+import com.mobiweave.phone.protocol.GroupConfig
 import com.mobiweave.phone.protocol.MwSpec
 import com.mobiweave.phone.data.CsvExporter
 import com.mobiweave.phone.data.V1LogExporter
@@ -110,6 +112,19 @@ data class SendAttempt(
     val note: String,
 )
 
+/** 组网配置界面的状态。 */
+data class ConfigUi(
+    /** 本地待写入的组号；null 表示还没建组。 */
+    val groupId: Long? = null,
+    /** 板上当前配置的展示文字。 */
+    val boardText: String = "未连接",
+    /** 一次性提示（成功/失败原因）。 */
+    val message: String? = null,
+    val busy: Boolean = false,
+    /** 读回一致、确认已保存。 */
+    val saved: Boolean = false,
+)
+
 data class LogLine(val level: Level, val text: String) {
     enum class Level { INFO, WARN, ERROR }
 }
@@ -132,6 +147,7 @@ data class UiState(
     val lastSend: SendAttempt? = null,
     val sharing: Boolean = false,
     val lastLocation: String? = null,
+    val config: ConfigUi = ConfigUi(),
 )
 
 /**
@@ -169,6 +185,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                         currentBoard = s.name
                         addLog(LogLine.Level.INFO, "已连接 ${s.name ?: s.address}，MTU=${s.mtu}")
                         store.beginSession(SessionRecord(s.name, System.currentTimeMillis(), s.mtu))
+                        refreshBoardConfig()
                     }
                     is BleClient.State.Failed -> addLog(LogLine.Level.ERROR, s.reason)
                     else -> Unit
@@ -344,7 +361,128 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    // ---------------- 位置发送 ----------------
+    // ---------------- 组网配置 ----------------
+
+    /** 建组：生成一个 64 位组号，等选好角色再写进板子。 */
+    fun newGroup() {
+        val g = GroupConfig.newGroupId()
+        _state.value = _state.value.copy(
+            config = _state.value.config.copy(
+                groupId = g,
+                message = "已生成组号 ${GroupConfig.hex(g)}，选好板子角色后点写入",
+                saved = false,
+            ),
+        )
+    }
+
+    /** 读回当前连着的板子上的配置。 */
+    fun refreshBoardConfig() {
+        viewModelScope.launch {
+            val board = currentBoard ?: "未连接"
+            if (currentBoard == null) {
+                _state.value = _state.value.copy(
+                    config = _state.value.config.copy(boardText = "未连接", message = "先连上一块板子"),
+                )
+                return@launch
+            }
+            if (!ble.hasConfigCharacteristic()) {
+                _state.value = _state.value.copy(
+                    config = _state.value.config.copy(
+                        boardText = "$board：固件未提供配置特征",
+                        message = "固件还没有 ${"A127…0002"} 配置特征（READ|WRITE，12 字节），需要固件先加",
+                        saved = false,
+                    ),
+                )
+                return@launch
+            }
+            val raw = ble.readConfig()
+            _state.value = _state.value.copy(config = describeConfig(board, raw))
+        }
+    }
+
+    /** 写入组号 + 角色，然后读回逐字节比对。 */
+    fun writeBoardConfig(slot: Int, role: Int) {
+        val pending = _state.value.config.groupId
+        if (pending == null) {
+            _state.value = _state.value.copy(
+                config = _state.value.config.copy(message = "先生成组号（点「建组」）", saved = false),
+            )
+            return
+        }
+        if (currentBoard == null) {
+            _state.value = _state.value.copy(
+                config = _state.value.config.copy(message = "先连上一块板子", saved = false),
+            )
+            return
+        }
+        _state.value = _state.value.copy(config = _state.value.config.copy(busy = true, saved = false))
+        viewModelScope.launch {
+            val intent = GroupConfig(pending, slot, role)
+            val result = ble.writeAndReadBackConfig(intent.encode())
+            val board = currentBoard ?: "板子"
+            val cfg = when (result) {
+                is ConfigWriteResult.Ok -> {
+                    val read = GroupConfig.decode(result.readBack)
+                    if (read != null && read.groupId == intent.groupId &&
+                        read.slot == intent.slot && read.role == intent.role
+                    ) {
+                        ConfigUi(
+                            groupId = pending,
+                            boardText = "$board：组号 ${read.groupHex()} · ${GroupConfig.slotName(read.slot)} · ${GroupConfig.roleName(read.role)}",
+                            message = "配置已保存",
+                            busy = false,
+                            saved = true,
+                        )
+                    } else {
+                        ConfigUi(
+                            groupId = pending,
+                            boardText = "$board：读回 ${read?.groupHex() ?: "无法解析"}",
+                            message = "读回与写入不一致，未保存",
+                            busy = false,
+                            saved = false,
+                        )
+                    }
+                }
+                ConfigWriteResult.Unsupported -> ConfigUi(
+                    groupId = pending,
+                    boardText = "$board：固件未提供配置特征",
+                    message = "固件还没有配置特征，写不进去（需要 A 在 UART 服务里加 A127…0002）",
+                    busy = false,
+                )
+                ConfigWriteResult.NotConnected -> ConfigUi(
+                    groupId = pending, boardText = "未连接", message = "连接已断开", busy = false,
+                )
+                ConfigWriteResult.WriteRejected -> ConfigUi(
+                    groupId = pending, boardText = "$board：写入被拒", message = "节点拒绝了这次写入", busy = false,
+                )
+                ConfigWriteResult.ReadFailed -> ConfigUi(
+                    groupId = pending, boardText = "$board：读回失败", message = "写入成功但读回失败，未确认保存", busy = false,
+                )
+            }
+            _state.value = _state.value.copy(config = cfg)
+        }
+    }
+
+    private fun describeConfig(board: String, raw: ByteArray?): ConfigUi {
+        if (GroupConfig.isBlank(raw)) {
+            return ConfigUi(
+                groupId = _state.value.config.groupId,
+                boardText = "$board：未配置（全零）",
+                message = null,
+                saved = false,
+            )
+        }
+        val cfg = GroupConfig.decode(raw)
+            ?: return ConfigUi(boardText = "$board：配置无法解析", message = "读回长度或版本不对", saved = false)
+        return ConfigUi(
+            groupId = _state.value.config.groupId ?: cfg.groupId,
+            boardText = "$board：组号 ${cfg.groupHex()} · ${GroupConfig.slotName(cfg.slot)} · ${GroupConfig.roleName(cfg.role)}",
+            message = null,
+            saved = false,
+        )
+    }
+
+    // ---------------- 位置发送 ----------------'
 
     /** 直接发一个位置提交帧（8 字节 payload_type=2）。坐标越界会拒发。 */
     fun sendPosition(destination: Int, lat: Double, lon: Double) {

@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.mobiweave.phone.ble.BleClient
+import com.mobiweave.phone.ui.ConfigScreen
 import com.mobiweave.phone.ui.ReceiveScreen
 import com.mobiweave.phone.ui.SendScreen
 import com.mobiweave.phone.ui.ReceiveViewModel
@@ -117,6 +118,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("接收") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("发送") })
+                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("配置") })
             }
             when (tab) {
                 0 -> ReceiveScreen(
@@ -148,6 +150,12 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     },
                     onClearProblems = vm::clearProblems,
                     onShowAllDevices = vm::setShowAllDevices,
+                )
+                2 -> ConfigScreen(
+                    state = state,
+                    onNewGroup = vm::newGroup,
+                    onRefresh = vm::refreshBoardConfig,
+                    onWrite = vm::writeBoardConfig,
                 )
                 else -> SendScreen(
                     state = state,
