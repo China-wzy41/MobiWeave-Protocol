@@ -17,7 +17,8 @@
 
 - [长期计划](docs/planning)
 - [硬件与固件](Firmware/README.md)
-- [协议说明](docs/protocol/README.md)
+- [V2 通信协议草案](docs/protocol/protocol-v2-draft.md)涵盖 BLE 配组、LoRa DATA／ACK、群聊、手机私聊、断线补收及集合点。接口样例已核对，App 与固件待实板联调。
+- [协议与日志索引](docs/protocol/README.md)
 - [怎么验证](docs/method/README.md)
 - [测试记录](Tests/README.md)
 - [工程日志](docs/ProjectLog/README.md)
