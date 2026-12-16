@@ -2,6 +2,10 @@
 
 A 主责，B 配合协议，D 配合电脑串口。
 
+## V2 联调初稿
+
+所有节点共用 [MobiWeaveV2 草图](nodes/MobiWeaveV2/MobiWeaveV2.ino)，通过 BLE 配组。8 MB 和 16 MB 目标均已编译，主机仿真通过，实板待测。见[烧录说明](nodes/MobiWeaveV2/README.md)、[手机联调卡](nodes/MobiWeaveV2/docs/Bringup.md)和[主机测试](tests/host-v2/)。
+
 ## 当前发布
 
 Arduino 优先打开 [RelyV1.6.1 发布说明](releases/RelyV1.6.1/README.md)内的源码；本次更新精简串口日志，保留 V1 无线帧和 BLE 通知格式。按目标板设置 `MW_NODE_ID`：A=1、C=2、B=3。发布包默认是 B。Flash 容量与分区以实板配置为准。
