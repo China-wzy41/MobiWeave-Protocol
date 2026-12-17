@@ -10,6 +10,8 @@ Arduino 优先打开 [RelyV1.6.1 发布说明](releases/RelyV1.6.1/README.md)内
 
 ## 目录
 
+2026-12-17 的 [RV2.0 双节点台架记录](experiments/2026-12-17-rv2-two-node/README.md)包含独立的 NVS 启动诊断草图、主机测试和[离线联调包](experiments/2026-12-17-rv2-two-node/RV2.0-20261217.zip)。标准草图基于 PR #85 的 `15e665a` 快照，现有发布版保持不变。
+
 - [nodes](nodes/)：开发中的中继源码 [MobiWeaveRelay](nodes/MobiWeaveRelay/)。[fixed-nodes](nodes/fixed-nodes/README.md) 是更早的节点说明，里面没有可烧录的草图。
 - [releases](releases/)：[RelyV1.6.1 当前发布](releases/RelyV1.6.1/README.md)（源码与主机测试），[RelyV1.6 历史快照](releases/RelyV1.6/README.md)。
 - [hardware](hardware/硬件清单与接线.md)：接线、板记录和 [开发环境与烧录](hardware/开发环境与烧录.md)。[板1、板2](hardware/2026-11-17-ESP32-LoRa成功板记录.md)。[芯路城资料](hardware/vendor/xinlu-esp32s3/README.md)。

@@ -10,6 +10,7 @@
 - [2026-11-18 原始包](raw/2026-11-18-two-node-data-crc/README.md) · [核算](analysis/2026-11-18-two-node-data-crc.md) · [团队日志](../docs/ProjectLog/TeamLog/2026-11-18-双节点LoRa互传与DATA-CRC验证.md)
 - [2026-11-28 短文字桥接](../docs/ProjectLog/A_wzy/2026-11-28-手机BLE与LoRa短文字桥接测试.md) · [串口截图](raw/2026-11-28-ble-lora-phone-short-text/README.md)：subscription-fix-v1。用户报告双向和手机显示已完成。两张截图不是同一序号。不是坐标整段，也不是 v1。
 - [2026-12-07 三节点 LoRa 中继与手机短文字](../Firmware/experiments/2026-12-07-three-node-ble-lora/README.md) · [原始截图](raw/2026-12-07-three-node-ble-lora/README.md) · [团队日志](../docs/ProjectLog/TeamLog/2026-12-07-三节点LoRa中继与手机短文字验证.md)
+- 2026-12-17 · REAL · [RV2.0 双节点群聊与复位诊断](../Firmware/experiments/2026-12-17-rv2-two-node/README.md) · [串口原图与摘录](raw/2026-12-17-rv2-two-node/README.md) · [A 的工程日志](../docs/ProjectLog/A_wzy/2026-12-17-RV2.0复位诊断与双节点群聊.md)。两端按消息键确认一跳收包，跨板消息的手机保存回执待补验。
 
 产生数据时再使用：
 

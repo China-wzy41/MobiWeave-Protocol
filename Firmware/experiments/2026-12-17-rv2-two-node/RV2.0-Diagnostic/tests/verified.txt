@@ -1,0 +1,66 @@
+2026-12-17 | RV2.0-DIAG v1 | BUILD + SIM
+ESP32S3 Dev Module | QIO 80 MHz | 16 MB | app3M_fat9M_16MB | OPI PSRAM
+Arduino CLI 1.6.0 | Arduino-ESP32 3.3.10-cn | IDF 5.5.4
+Sketch uses 587451 bytes (18%) of program storage space. Maximum is 3145728 bytes.
+Global variables use 100092 bytes (30%) of dynamic memory, leaving 227588 bytes for local variables. Maximum is 327680 bytes.
+Build passed. Missing-initializer warnings came from ESP SDK flash and TinyUSB headers.
+No upload or hardware access during this rebuild. See the separate REAL bench records.
+
+NVS fault injection | Zig C++ 0.13.0 | Windows x64 | C++17
+The READBACK failure below is expected and was injected by the test.
+PASS normal
+DIAG OK step=OPEN
+DIAG OK step=READ_OLD bytes=134 expected=134
+DIAG OK step=UNPACK magic=MW02 crc16=OK settings=OK previous=1
+DIAG OK step=PACK boot=2 bytes=134
+DIAG OK step=SET_BLOB
+DIAG OK step=COMMIT
+DIAG OK step=READBACK bytes=134 expected=134
+DIAG OK step=COMPARE identical=1
+PASS missing-initial
+PASS configured
+PASS open
+PASS read-old
+PASS short-old
+PASS long-old
+PASS magic
+PASS crc
+PASS zero
+PASS limit
+PASS config
+PASS write
+PASS commit
+PASS readback-missing
+PASS both-missing
+PASS readback-esp-fail
+DIAG OK step=OPEN
+DIAG WARN step=READ_OLD rc=0x1102 ESP_ERR_NVS_NOT_FOUND next=1
+DIAG OK step=PACK boot=1 bytes=134
+DIAG OK step=SET_BLOB
+DIAG OK step=COMMIT
+DIAG FAIL step=READBACK rc=0xFFFFFFFF ESP_FAIL
+PASS short-readback
+PASS long-readback
+PASS compare-magic
+PASS compare-boot
+PASS compare-settings
+PASS compare-crc
+PASS 26 diagnostic cases
+
+Protocol tests | V2 draft SHA-256 d7347a9f11693604093b784394ea9b0d725b8beebc11fffdf8b00ca86a109eb4
+PASS vectors
+PASS validator
+PASS lifecycle
+PASS authorization
+PASS bleFragments
+PASS malformed
+PASS privateMail
+PASS offline
+PASS airAck
+PASS retries
+PASS routes
+PASS threeBoards
+PASS capacity
+PASS recovery
+PASS boundaries
+Board instance on host: 70216 bytes

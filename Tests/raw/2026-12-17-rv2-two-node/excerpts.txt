@@ -1,0 +1,55 @@
+2026-12-17 | REAL | 人工摘录，非连续日志
+各段来自不同截图。省略设备号、蓝牙名、手机标识和配对比较码。
+
+[首板，标准版，按 RST 后]
+STOP CHECK_NVS_OR_BOOT_LIMIT
+
+[首板，RV2.0-DIAG v1，失败轮次]
+DIAG Arduino=3.3.10 IDF=v5.5.4 reset=1 flash_MB=16 psram_MB=8
+DIAG OK step=FACTORY_MAC
+DIAG OK step=OPEN
+DIAG WARN step=READ_OLD rc=0x1102 ESP_ERR_NVS_NOT_FOUND next=1
+DIAG OK step=PACK boot=1 bytes=134
+DIAG OK step=SET_BLOB
+DIAG OK step=COMMIT
+DIAG FAIL step=READBACK rc=0xFFFFFFFF ESP_FAIL
+DIAG partition=nvs address=0x9000 size=0x5000
+DIAG slots used=135 free=495 available=369 total=630
+DIAG RESULT=FAIL step=READBACK
+STOP CHECK_NVS_OR_BOOT_LIMIT
+
+[替换板，RV2.0-DIAG v1，第 2 次启动节选]
+DIAG OK step=UNPACK magic=MW02 crc16=OK settings=OK previous=1
+DIAG OK step=PACK boot=2 bytes=134
+DIAG OK step=READBACK bytes=134 expected=134
+DIAG OK step=COMPARE identical=1
+DIAG RESULT=PASS source=STORED boot=2
+
+[替换板，第 3 次启动节选]
+DIAG OK step=UNPACK magic=MW02 crc16=OK settings=OK previous=2
+DIAG RESULT=PASS source=STORED boot=3
+54085 n=0 AUTH_TIMEOUT a=1 b=1
+54110 n=0 BOND_FAILED a=1 b=7
+
+[替换板，第 4 次启动节选]
+DIAG RESULT=PASS source=STORED boot=4
+9724 n=0 PAIR_STATUS a=1 b=0
+9761 n=0 BOND_READY a=1 b=0
+
+[替换板，重刷 RV2.0 标准版后]
+25 n=1 CONFIG_CLOSED a=1 b=0
+25 n=1 BOOT a=11 b=1
+19823 n=1 BOND_READY a=1 b=0
+37601 n=1 NODE_BOOT a=1 b=11
+37601 n=1 MODE_PROMPT a=0 b=0
+37601 n=1 CONN_MTU a=1 b=247
+
+[1 号板手机侧，nRF Connect，十六进制摘录]
+配置特征 0002 读回    08 07 06 05 04 03 02 01 01 01 01 00
+能力特征 0006 读回    02
+RX 写入同步           29 00 09 00 00 00 04 00 00 00 00 00 00 00 00
+TX 同步状态           01 00 09 00 00 00 07 0B 00 00 00 00 00 00 00
+RX 写入群聊 hi        2A 00 06 00 00 00 01 FF FF 01 68 69
+TX 回显首段           06 00 47 00 00 00 05 0B 00 00 00 01 00 00 00 A5 5A 02 01
+TX 回显末段           68 69 7B 70
+中间字节已省略。此处手机回显对应 1 号板自己的第一条消息，未截取对端群聊的手机回执。
