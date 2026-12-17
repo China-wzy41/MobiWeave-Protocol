@@ -34,6 +34,7 @@ import androidx.core.content.ContextCompat
 import com.mobiweave.phone.ble.BleClient
 import com.mobiweave.phone.ui.ConfigScreen
 import com.mobiweave.phone.ui.ReceiveScreen
+import com.mobiweave.phone.ui.PrivateChatScreen
 import com.mobiweave.phone.ui.SendScreen
 import com.mobiweave.phone.ui.ReceiveViewModel
 
@@ -122,6 +123,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("接收") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("发送") })
                 Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("配置") })
+                Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("私聊") })
             }
             when (tab) {
                 0 -> ReceiveScreen(
@@ -153,6 +155,10 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     },
                     onClearProblems = vm::clearProblems,
                     onShowAllDevices = vm::setShowAllDevices,
+                )
+                3 -> PrivateChatScreen(
+                    state = state,
+                    onSendPrivate = vm::sendPrivateMessage,
                 )
                 2 -> ConfigScreen(
                     state = state,

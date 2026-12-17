@@ -69,6 +69,24 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             )
             """.trimIndent(),
         )
+
+        createInboxCursor(db)
+    }
+
+    /** V2 收件箱游标表：(组号, 设备号, 终端号) 唯一。 */
+    private fun createInboxCursor(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS inbox_cursor (
+                group_id    INTEGER NOT NULL,
+                device_id   INTEGER NOT NULL,
+                terminal_id TEXT    NOT NULL,
+                boot        INTEGER NOT NULL,
+                seq         INTEGER NOT NULL,
+                PRIMARY KEY (group_id, device_id, terminal_id)
+            )
+            """.trimIndent(),
+        )
     }
 
     /** SQLiteOpenHelper 和 MessageStore 都声明了 close，必须显式收敛到一处。 */
@@ -77,10 +95,12 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // 这一版只增不删；真要大改再写迁移。
+        // V2 新增 inbox_cursor 表；已有库升级时补建。
+        if (oldVersion < 2) createInboxCursor(db)
     }
 
-    override fun saveMessage(message: StoredMessage): Boolean {
+    /** 往 messages 表写一行（可传入事务中的 db）。返回 true 表示新插入。 */
+    private fun insertMessage(db: SQLiteDatabase, message: StoredMessage): Boolean {
         val values = ContentValues().apply {
             put("source_id", message.messageId.sourceId)
             put("boot_counter", message.messageId.bootCounter)
@@ -99,9 +119,50 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             put("received_at", message.receivedAt)
         }
         // CONFLICT_IGNORE：同 key 重复就跳过，正好实现去重
-        return writableDatabase.insertWithOnConflict(
+        return db.insertWithOnConflict(
             "messages", null, values, SQLiteDatabase.CONFLICT_IGNORE,
         ) != -1L
+    }
+
+    override fun saveMessage(message: StoredMessage): Boolean =
+        insertMessage(writableDatabase, message)
+
+    override fun loadInboxCursor(groupId: Long, deviceId: Long, terminalHex: String): InboxCursor? {
+        readableDatabase.query(
+            "inbox_cursor", null,
+            "group_id=? AND device_id=? AND terminal_id=?",
+            arrayOf(groupId.toString(), deviceId.toString(), terminalHex),
+            null, null, null, "1",
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return InboxCursor(
+                groupId = groupId,
+                deviceId = deviceId,
+                terminalHex = terminalHex,
+                boot = c.getLong(c.getColumnIndexOrThrow("boot")),
+                seq = c.getLong(c.getColumnIndexOrThrow("seq")),
+            )
+        }
+    }
+
+    override fun saveInboxItem(message: StoredMessage, cursor: InboxCursor): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val inserted = insertMessage(db, message)
+            val values = ContentValues().apply {
+                put("group_id", cursor.groupId)
+                put("device_id", cursor.deviceId)
+                put("terminal_id", cursor.terminalHex)
+                put("boot", cursor.boot)
+                put("seq", cursor.seq)
+            }
+            db.insertWithOnConflict("inbox_cursor", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            db.setTransactionSuccessful()
+            return inserted
+        } finally {
+            db.endTransaction()
+        }
     }
 
     override fun saveAck(ack: StoredAck) {
@@ -209,6 +270,6 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
 
     companion object {
         private const val DB_NAME = "mobiweave.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

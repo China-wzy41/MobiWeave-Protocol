@@ -9,6 +9,20 @@ class InMemoryMessageStore(private val clock: () -> Long = System::currentTimeMi
     private val messages = LinkedHashMap<String, StoredMessage>()
     private val ackList = ArrayList<StoredAck>()
     private var sessionSeq = 0L
+    private val cursors = LinkedHashMap<String, InboxCursor>()
+
+    private fun cursorKey(c: InboxCursor): String = "${c.groupId}/${c.deviceId}/${c.terminalHex}"
+
+    override fun loadInboxCursor(groupId: Long, deviceId: Long, terminalHex: String): InboxCursor? =
+        cursors["$groupId/$deviceId/$terminalHex"]
+
+    override fun saveInboxItem(message: StoredMessage, cursor: InboxCursor): Boolean {
+        // 内存实现里没有真正的事务，但语义上两条要么都做、要么都不做：
+        // 这里先把要写的东西准备好，写游标失败的可能性不存在，顺序等价。
+        val inserted = saveMessage(message)
+        cursors[cursorKey(cursor)] = cursor
+        return inserted
+    }
 
     override fun saveMessage(message: StoredMessage): Boolean {
         if (messages.containsKey(message.key)) return false
