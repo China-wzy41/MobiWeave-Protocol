@@ -57,14 +57,24 @@ fun SendScreen(
     // 连上哪块板，默认就发给对面那块：A→3、B→1。
     // 之前固定写 3，连在 B 上时等于「发给 B 自己」，节点会按 NoRoute 拒掉。
     val connectedName = (state.ble as? BleClient.State.Connected)?.name
-    LaunchedEffect(connectedName) {
-        when {
-            connectedName?.endsWith("MobiWeave-A") == true -> destText = "3"
-            connectedName?.endsWith("MobiWeave-B") == true -> destText = "1"
+    val v2 = state.v2.active
+    LaunchedEffect(connectedName, v2) {
+        if (v2) {
+            destText = "65535"
+        } else {
+            when {
+                connectedName?.endsWith("MobiWeave-A") == true -> destText = "3"
+                connectedName?.endsWith("MobiWeave-B") == true -> destText = "1"
+            }
         }
     }
 
     val dest = destText.trim().toIntOrNull()
+    val destOkUi = if (v2) {
+        dest != null && (dest in 1..254 || dest == 0xFFFF)
+    } else {
+        dest != null && dest > 0 && dest < 0xFFFF
+    }
     val lat = latText.trim().toDoubleOrNull()
     val lon = lonText.trim().toDoubleOrNull()
 
@@ -133,20 +143,20 @@ fun SendScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { dest?.let { onSendSubmit(it, body) } },
-                        enabled = dest != null && dest > 0 && dest < 0xFFFF && body.isNotEmpty(),
+                        enabled = destOkUi && body.isNotEmpty(),
                     ) { Text("发提交帧（A5 5A）") }
 
                     OutlinedButton(
                         onClick = { dest?.let { onSendPlaintext(it, body) } },
-                        enabled = dest != null && dest > 0 && dest < 0xFFFF && body.isNotEmpty(),
+                        enabled = destOkUi && body.isNotEmpty(),
                     ) { Text("发纯文本") }
                 }
 
-                val bad = dest == null || dest <= 0 || dest >= 0xFFFF
+                val bad = !destOkUi
                 if (bad) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "目的节点要填 1–65534（0 和 65535 是保留值）",
+                        if (v2) "V2：填 1–254 指定节点，65535 = 全组（默认）" else "目的节点要填 1–65534（0 和 65535 是保留值）",
                         style = MaterialTheme.typography.bodySmall,
                         color = RED,
                     )
@@ -177,7 +187,7 @@ fun SendScreen(
                 }
 
                 val coordsOk = lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0
-                val destOk = dest != null && dest > 0 && dest < 0xFFFF
+                val destOk = destOkUi
 
                 Spacer(Modifier.height(10.dp))
                 // 三个按钮挤一行会把「发送集合点」挤出屏幕，点了像没反应；分两行放
@@ -202,7 +212,11 @@ fun SendScreen(
                 }
 
                 Text(
-                    "固件暂未支持 payload_type=3，现在发会被节点拒绝（界面会显示原因）；等固件更新后可用。",
+                    if (v2) {
+                        "V2：集合点只有队长（节点 1）能发，发往全组（65535），并带发布时间。"
+                    } else {
+                        "固件暂未支持 payload_type=3，现在发会被节点拒绝（界面会显示原因）；等固件更新后可用。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -214,7 +228,7 @@ fun SendScreen(
                     } else {
                         OutlinedButton(
                             onClick = { dest?.let { onStartSharing(it) } },
-                            enabled = dest != null && dest > 0 && dest < 0xFFFF,
+                            enabled = destOkUi,
                         ) { Text("持续共享位置（每 5 秒）") }
                     }
                 }

@@ -53,6 +53,41 @@ fun ConfigScreen(
         modifier = Modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (state.v2.active) {
+            Card {
+                Column(Modifier.padding(12.dp)) {
+                    Text("V2 会话", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "能力版本：0x02",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "设备号：${state.v2.deviceId?.let { GroupConfig.hex(it) } ?: "读取中"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        "终端号：${state.v2.terminalId.ifEmpty { "生成中" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        "终端绑定：${if (state.v2.bound) "已绑定" else "未绑定（可能需要板端短按确认）"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.v2.bound) GREEN else AMBER,
+                    )
+                    state.v2.inboxNote?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = AMBER)
+                    }
+                    state.v2.lastSubmit?.let {
+                        Text("最近提交：$it", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
         Card {
             Column(Modifier.padding(12.dp)) {
                 Text("① 建组", fontWeight = FontWeight.Bold)
@@ -102,9 +137,15 @@ fun ConfigScreen(
                 Text("这块板担任", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(GroupConfig.SLOT_A, GroupConfig.SLOT_C, GroupConfig.SLOT_B).forEach { s ->
+                        val allowed = if (role == GroupConfig.ROLE_LEADER) {
+                            s == GroupConfig.SLOT_A
+                        } else {
+                            s != GroupConfig.SLOT_A
+                        }
                         FilterChip(
                             selected = slot == s,
                             onClick = { slot = s },
+                            enabled = allowed,
                             label = { Text(GroupConfig.slotLetter(s)) },
                         )
                     }
@@ -115,7 +156,12 @@ fun ConfigScreen(
                     listOf(GroupConfig.ROLE_LEADER, GroupConfig.ROLE_MEMBER).forEach { r ->
                         FilterChip(
                             selected = role == r,
-                            onClick = { role = r },
+                            onClick = {
+                                role = r
+                                // V2 首版：节点号 1 固定给队长
+                                if (r == GroupConfig.ROLE_LEADER) slot = GroupConfig.SLOT_A
+                                else if (slot == GroupConfig.SLOT_A) slot = GroupConfig.SLOT_C
+                            },
                             label = { Text(GroupConfig.roleName(r)) },
                         )
                     }

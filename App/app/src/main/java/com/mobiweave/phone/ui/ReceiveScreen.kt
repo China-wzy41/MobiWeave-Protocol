@@ -133,7 +133,13 @@ fun ReceiveScreen(
                                 buildString {
                                     val sample = pos.sampleAt
                                     append("采样 ")
-                                    append(if (sample != null) hhmmss.format(Date(sample)) + "（推算）" else "未知")
+                                    append(
+                                        when {
+                                            pos.sampledAtMs != null -> hhmmss.format(Date(pos.sampledAtMs))
+                                            sample != null -> hhmmss.format(Date(sample)) + "（推算）"
+                                            else -> "未知"
+                                        },
+                                    )
                                     append("   ")
                                     append(
                                         if (pos.lifetimeMs > 0) {
