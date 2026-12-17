@@ -58,6 +58,18 @@ data class SessionRecord(
 )
 
 /**
+ * V2 收件箱读取进度（`INBOX_SYNC` / `INBOX_ACK` 的游标），按 (组号, 设备号, 终端号) 分开。
+ * 存在 SQLite 里是为了能和「消息入库」放进同一个事务，避免 ACK 丢了却已经推进游标。
+ */
+data class InboxCursor(
+    val groupId: Long,
+    val deviceId: Long,
+    val terminalHex: String,
+    val boot: Long,
+    val seq: Long,
+)
+
+/**
  * 本地存储的口子。真正的实现是 SQLite；单测用内存实现。
  * 逻辑（去重、裁剪、导出）都写在这里能被 JVM 单测覆盖，不依赖 Android。
  */
@@ -78,6 +90,15 @@ interface MessageStore {
     fun prune(keepDays: Int, maxRows: Int): Int
 
     fun count(): Int
+
+    /** 读 V2 收件箱游标；没有记录返回 null。 */
+    fun loadInboxCursor(groupId: Long, deviceId: Long, terminalHex: String): InboxCursor?
+
+    /**
+     * V2 收件箱一条记录：**消息入库 + 更新该终端的读取进度在同一个事务里**。
+     * 返回 true 表示消息是新插入的（同键重复仍会推进游标）。
+     */
+    fun saveInboxItem(message: StoredMessage, cursor: InboxCursor): Boolean
 
     fun close() {}
 }

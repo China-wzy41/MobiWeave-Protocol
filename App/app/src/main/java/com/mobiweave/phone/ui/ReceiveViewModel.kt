@@ -27,6 +27,7 @@ import com.mobiweave.phone.protocol.GroupConfig
 import com.mobiweave.phone.protocol.MwSpec
 import com.mobiweave.phone.data.CsvExporter
 import com.mobiweave.phone.data.V1LogExporter
+import com.mobiweave.phone.data.InboxCursor
 import com.mobiweave.phone.data.MessageStore
 import com.mobiweave.phone.data.SessionRecord
 import com.mobiweave.phone.data.SqliteMessageStore
@@ -143,6 +144,24 @@ data class LogLine(val level: Level, val text: String) {
     enum class Level { INFO, WARN, ERROR }
 }
 
+/** V2 手机私聊（payload_type=6）的一条消息。终端号用 16 字节十六进制表示。 */
+data class PrivateMessage(
+    val messageId: MessageId,
+    val fromTerminal: String,
+    val toTerminal: String,
+    val text: String,
+    val receivedAt: Long,
+    val fromMe: Boolean,
+)
+
+/** 同组终端（来自类型 4 名称公告）。nodeId 取公告 DATA 的 source_id，私聊寻址用。 */
+data class Contact(
+    val terminalHex: String,
+    val name: String?,
+    val nodeId: Int?,
+    val version: Long,
+)
+
 /** V2 会话状态（能力版本、组号、设备号、终端号、收件箱等）。 */
 data class V2Ui(
     val active: Boolean = false,
@@ -179,6 +198,8 @@ data class UiState(
     val lastLocation: String? = null,
     val config: ConfigUi = ConfigUi(),
     val v2: V2Ui = V2Ui(),
+    val privateMessages: List<PrivateMessage> = emptyList(),
+    val contacts: List<Contact> = emptyList(),
 )
 
 /**
@@ -206,6 +227,9 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     private var v2InboxBoot = 0L
     private var v2InboxSeq = 0L
     private val v2TerminalNames = HashMap<String, Pair<Long, String>>()
+    private val privMessages = ArrayList<PrivateMessage>()
+    private val contacts = LinkedHashMap<String, Contact>()
+    private val v2PendingPrivate = HashMap<Int, Pair<String, String>>()
     private val positions = LinkedHashMap<String, PeerPosition>()
 
     private val _state = MutableStateFlow(UiState())
@@ -365,9 +389,14 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         v2NodeId = cfg?.slot
         v2Role = cfg?.role
         val bound = runCatching { ble.bindTerminal(terminal) }.getOrDefault(false)
-        val cursor = TerminalIdentity.loadCursor(getApplication(), cfg?.groupId, deviceId, terminal)
-        v2InboxBoot = cursor.first
-        v2InboxSeq = cursor.second
+        // 收件箱游标存在 SQLite 里，和消息入库同一个事务，避免"消息没存却推进了游标"
+        val cursor = if (cfg != null && deviceId != null) {
+            runCatching {
+                store.loadInboxCursor(cfg.groupId, deviceId, TerminalIdentity.bytesToHex(terminal))
+            }.getOrNull()
+        } else null
+        v2InboxBoot = cursor?.boot ?: 0L
+        v2InboxSeq = cursor?.seq ?: 0L
         sendInboxSync()
         val groupText = if (cfg == null) "未配组（读回全零）"
         else "组号 ${cfg.groupHex()} · ${GroupConfig.slotName(cfg.slot)} · ${GroupConfig.roleName(cfg.role)}"
@@ -423,24 +452,57 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleV2InboxItem(item: V2Ble.InboxItem) {
         val parsed = V2FrameCodec.parse(item.dataFrame)
         if (parsed is V2ParseResult.Ok && parsed.frame is V2Frame.Data) {
-            handleV2Data(parsed.frame)
+            val f = parsed.frame
+            val now = System.currentTimeMillis()
+            val groupOk = v2GroupId == null || f.groupId == v2GroupId
+            if (!groupOk) {
+                addProblem("收到异组 V2 帧（组号不匹配），已丢弃")
+            } else {
+                // 协议要求：消息入库与读取进度更新在同一个事务里，之后才回 INBOX_ACK
+                val cursor = InboxCursor(
+                    groupId = v2GroupId ?: f.groupId,
+                    deviceId = v2DeviceId ?: 0L,
+                    terminalHex = TerminalIdentity.bytesToHex(v2TerminalId),
+                    boot = item.tokenBoot,
+                    seq = item.tokenSeq,
+                )
+                val saved = runCatching {
+                    store.saveInboxItem(toStored(f, now), cursor)
+                }.onFailure { addLog(LogLine.Level.WARN, "写本地库失败：${it.message}") }.getOrDefault(false)
+                if (saved) {
+                    handleV2Data(f)
+                }
+            }
         } else {
             addProblem("V2 收件箱记录解析失败：$parsed")
         }
-        // 读取进度只前进不后退；保存后回 INBOX_ACK
+        // 读取进度只前进不后退；已经连同消息写进事务，这里同步内存状态
         if (item.tokenBoot > v2InboxBoot ||
             (item.tokenBoot == v2InboxBoot && item.tokenSeq > v2InboxSeq)
         ) {
             v2InboxBoot = item.tokenBoot
             v2InboxSeq = item.tokenSeq
-            TerminalIdentity.saveCursor(
-                getApplication(), v2GroupId, v2DeviceId, v2TerminalId, v2InboxBoot, v2InboxSeq,
-            )
         }
         val tid = nextTransferId()
         val ack = V2Ble.encodeInboxAck(item.tokenBoot, item.tokenSeq)
         viewModelScope.launch { ble.writeV2Record(ack, tid) }
     }
+
+    private fun toStored(f: V2Frame.Data, now: Long): StoredMessage = StoredMessage(
+        messageId = f.messageId,
+        senderId = f.senderId,
+        receiverId = f.receiverId,
+        destinationId = f.destinationId,
+        priority = f.priority,
+        ageMs = f.ageMs,
+        lifetimeMs = f.lifetimeMs,
+        hopCount = f.hopCount,
+        hopLimit = f.hopLimit,
+        payloadType = f.payloadType,
+        payload = f.payload,
+        boardName = currentBoard,
+        receivedAt = now,
+    )
 
     private fun handleV2Data(frame: V2Frame.Data) {
         if (v2GroupId != null && frame.groupId != v2GroupId) {
@@ -458,7 +520,6 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 texts.add(TextMessage(frame.sourceId, frame.destinationId, frame.messageId, text, now, frame.hopCount))
                 if (texts.size > 50) texts.removeAt(0)
                 addLog(LogLine.Level.INFO, "节点${frame.sourceId} 文字：$text")
-                persistV2(frame, now)
             }
             V2Spec.PAYLOAD_POSITION -> {
                 val p = V2Payloads.decodeTimedPosition(frame.payload) ?: run {
@@ -481,7 +542,6 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     terminalId = terminalHex,
                     sampledAtMs = p.atMs.takeIf { it > 0 },
                 )
-                persistV2(frame, now)
                 addLog(
                     LogLine.Level.INFO,
                     "V2 位置：%.6f, %.6f（采样 %s）".format(
@@ -503,7 +563,6 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     viaSender = frame.senderId,
                     publishedAtMs = p.atMs.takeIf { it > 0 },
                 )
-                persistV2(frame, now)
                 addLog(
                     LogLine.Level.INFO,
                     "V2 集合点：%.6f, %.6f（发布 %s）".format(
@@ -516,6 +575,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 val prev = v2TerminalNames[terminalHex]
                 if (prev == null || a.version > prev.first) {
                     v2TerminalNames[terminalHex] = a.version to a.name
+                    contacts[terminalHex] = Contact(terminalHex, a.name, frame.sourceId, a.version)
                     addLog(LogLine.Level.INFO, "终端名称：${a.name}（v${a.version}）")
                 }
             }
@@ -529,18 +589,40 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             V2Spec.PAYLOAD_PRIVATE -> {
-                val p = V2Payloads.decodePrivate(frame.payload) ?: return
-                texts.add(
-                    TextMessage(frame.sourceId, frame.destinationId, frame.messageId, "私聊：${p.text}", now, frame.hopCount),
+                val p = V2Payloads.decodePrivate(frame.payload) ?: run {
+                    addProblem("V2 私聊载荷不合法"); return
+                }
+                if (!p.destinationTerminalId.contentEquals(v2TerminalId)) {
+                    addLog(LogLine.Level.WARN, "私聊不是发给本机终端的，已忽略")
+                    return
+                }
+                privMessages.add(
+                    PrivateMessage(
+                        messageId = frame.messageId,
+                        fromTerminal = terminalHex,
+                        toTerminal = TerminalIdentity.bytesToHex(p.destinationTerminalId),
+                        text = p.text,
+                        receivedAt = now,
+                        fromMe = false,
+                    ),
                 )
-                if (texts.size > 50) texts.removeAt(0)
-                persistV2(frame, now)
+                if (privMessages.size > 200) privMessages.removeAt(0)
+                val known = contacts[terminalHex]
+                contacts[terminalHex] = if (known != null) {
+                    known.copy(nodeId = frame.sourceId)
+                } else {
+                    val ann = v2TerminalNames[terminalHex]
+                    Contact(terminalHex, ann?.second, frame.sourceId, ann?.first ?: 0)
+                }
+                addLog(LogLine.Level.INFO, "私聊来自 ${terminalHex.take(8)}…：${p.text}")
             }
         }
         _state.value = _state.value.copy(
             positions = positions.values.sortedBy { it.sourceId },
             texts = texts.toList(),
             rallyPoints = rallies.values.sortedBy { it.sourceId },
+            privateMessages = privMessages.toList(),
+            contacts = contacts.values.toList(),
             now = now,
         )
     }
@@ -566,7 +648,66 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 note = if (ok) "SUBMIT_RESULT：$text" + (r.key?.let { " · $it" } ?: "") else "节点拒绝：$text",
             ),
         )
+        if (ok) {
+            val pending = v2PendingPrivate.remove(r.transferId)
+            if (pending != null) {
+                val mid = r.key?.let { MessageId(it.sourceId, it.bootCounter, it.sequence) }
+                    ?: MessageId(v2NodeId ?: 0, 0, 0)
+                privMessages.add(
+                    PrivateMessage(
+                        messageId = mid,
+                        fromTerminal = TerminalIdentity.bytesToHex(v2TerminalId),
+                        toTerminal = pending.first,
+                        text = pending.second,
+                        receivedAt = System.currentTimeMillis(),
+                        fromMe = true,
+                    ),
+                )
+                if (privMessages.size > 200) privMessages.removeAt(0)
+                _state.value = _state.value.copy(privateMessages = privMessages.toList())
+            }
+        }
         _state.value = _state.value.copy(v2 = _state.value.v2.copy(lastSubmit = text))
+    }
+
+    /** 发一条 V2 私聊：需要对方当前节点号（来自类型 4 名称公告）。 */
+    fun sendPrivateMessage(targetTerminalHex: String, text: String) {
+        if (!_state.value.v2.active) {
+            record(SendAttempt("私聊", "-", false, "当前不是 V2 模式"))
+            return
+        }
+        val norm = targetTerminalHex.trim().lowercase()
+        val targetBytes = TerminalIdentity.hexToBytes(norm)
+        if (targetBytes.size != 16) {
+            record(SendAttempt("私聊", "-", false, "终端号要 32 位十六进制"))
+            return
+        }
+        val contact = contacts[norm]
+        val nodeId = contact?.nodeId
+        if (nodeId == null) {
+            record(SendAttempt("私聊", "-", false, "还不知道对方当前节点号（等对方发类型 4 名称公告）"))
+            return
+        }
+        val payload = V2Payloads.encodePrivate(targetBytes, text) ?: run {
+            record(SendAttempt("私聊", "-", false, "文本为空或超过 ${V2Spec.PRIVATE_TEXT_MAX} 字节"))
+            return
+        }
+        val tid = nextTransferId()
+        val label = "V2 私聊 → ${contact.name ?: norm.take(8)}"
+        v2PendingSubmits[tid] = label
+        v2PendingPrivate[tid] = norm to text
+        val rec = V2Ble.encodeSubmit(nodeId, V2Spec.PAYLOAD_PRIVATE, payload)
+        _state.value = _state.value.copy(v2 = _state.value.v2.copy(lastSubmit = "私聊已发出，等 SUBMIT_RESULT"))
+        viewModelScope.launch {
+            val ok = ble.writeV2Record(rec, tid)
+            if (!ok) {
+                v2PendingSubmits.remove(tid)
+                v2PendingPrivate.remove(tid)
+                record(SendAttempt("私聊", "-", false, "分片写入失败"))
+            } else {
+                record(SendAttempt("私聊", "-", true, "已写入 BLE，等 SUBMIT_RESULT"))
+            }
+        }
     }
 
     private fun v2Submit(destination: Int, payloadType: Int, payload: ByteArray, label: String) {
@@ -593,27 +734,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun persistV2(frame: V2Frame.Data, now: Long) {
-        runCatching {
-            store.saveMessage(
-                StoredMessage(
-                    messageId = frame.messageId,
-                    senderId = frame.senderId,
-                    receiverId = frame.receiverId,
-                    destinationId = frame.destinationId,
-                    priority = frame.priority,
-                    ageMs = frame.ageMs,
-                    lifetimeMs = frame.lifetimeMs,
-                    hopCount = frame.hopCount,
-                    hopLimit = frame.hopLimit,
-                    payloadType = frame.payloadType,
-                    payload = frame.payload,
-                    boardName = currentBoard,
-                    receivedAt = now,
-                ),
-            )
-        }.onFailure { addLog(LogLine.Level.WARN, "写本地库失败：${it.message}") }
-    }
+
 
     // ---------------- 对外动作 ----------------
 

@@ -166,4 +166,16 @@ class V2ProtocolTest {
         assertTrue(r is V2ParseResult.Bad)
         assertEquals("UNSUPPORTED_VERSION", (r as V2ParseResult.Bad).reason)
     }
+    @Test
+    fun `私聊载荷编码：16 字节目标终端 + UTF-8 文本`() {
+        val dest = hex("FE DC BA 98 76 54 42 10 B1 23 45 67 89 AB CD EF")
+        val payload = V2Payloads.encodePrivate(dest, "hi")!!
+        assertEquals(18, payload.size)
+        assertArrayEquals(dest, payload.copyOfRange(0, 16))
+        val decoded = V2Payloads.decodePrivate(payload)!!
+        assertEquals("hi", decoded.text)
+        assertArrayEquals(dest, decoded.destinationTerminalId)
+        assertNull(V2Payloads.encodePrivate(dest, ""))
+        assertNull(V2Payloads.encodePrivate(ByteArray(15), "hi"))
+    }
 }

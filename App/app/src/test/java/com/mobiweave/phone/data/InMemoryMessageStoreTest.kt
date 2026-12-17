@@ -95,4 +95,35 @@ class InMemoryMessageStoreTest {
     fun `空库裁剪不报错`() {
         assertEquals(0, InMemoryMessageStore().prune(7, 100))
     }
+    @Test
+    fun `收件箱游标随消息一起保存并能读回`() {
+        val store = InMemoryMessageStore()
+        val msg = msg(seq = 9)
+        val cursor = InboxCursor(
+            groupId = 0x0102030405060708L,
+            deviceId = 0x1122334455667788L,
+            terminalHex = "00112233445546778899aabbccddeeff",
+            boot = 7,
+            seq = 9,
+        )
+        assertTrue(store.saveInboxItem(msg, cursor))
+        val read = store.loadInboxCursor(cursor.groupId, cursor.deviceId, cursor.terminalHex)
+        assertEquals(cursor, read)
+        // 重复消息不重复入库，但游标仍前进
+        val cursor2 = cursor.copy(seq = 10)
+        assertFalse(store.saveInboxItem(msg, cursor2))
+        assertEquals(10L, store.loadInboxCursor(cursor.groupId, cursor.deviceId, cursor.terminalHex)?.seq)
+    }
+
+    @Test
+    fun `游标按组号设备号终端号分开`() {
+        val store = InMemoryMessageStore()
+        val c1 = InboxCursor(1L, 2L, "aa", 1L, 1L)
+        val c2 = InboxCursor(1L, 2L, "bb", 1L, 5L)
+        store.saveInboxItem(msg(seq = 1), c1)
+        store.saveInboxItem(msg(seq = 2), c2)
+        assertEquals(1L, store.loadInboxCursor(1L, 2L, "aa")?.seq)
+        assertEquals(5L, store.loadInboxCursor(1L, 2L, "bb")?.seq)
+        assertEquals(null, store.loadInboxCursor(1L, 2L, "cc"))
+    }
 }
