@@ -9,6 +9,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mobiweave.phone.ble.BleClient
 import com.mobiweave.phone.ble.ConfigWriteResult
+import com.mobiweave.phone.ble.V2Ble
+import com.mobiweave.phone.data.TerminalIdentity
+import com.mobiweave.phone.protocol.V2Frame
+import com.mobiweave.phone.protocol.V2FrameCodec
+import com.mobiweave.phone.protocol.V2MessageKey
+import com.mobiweave.phone.protocol.V2ParseResult
+import com.mobiweave.phone.protocol.V2Payloads
+import com.mobiweave.phone.protocol.V2Spec
 import com.mobiweave.phone.protocol.AckStatus
 import com.mobiweave.phone.protocol.GeoPosition
 import com.mobiweave.phone.protocol.MessageId
@@ -53,9 +61,13 @@ data class PeerPosition(
     val hopLimit: Int,
     val viaSender: Int,
     val samples: Int,
+    /** V2：发件手机设备号（16 字节 UUID 的十六进制）。 */
+    val terminalId: String? = null,
+    /** V2：载荷里带的真实采样时刻（Unix 毫秒）；null 表示没有。 */
+    val sampledAtMs: Long? = null,
 ) {
-    /** 推算的采样时刻；age_ms 缺失（0）时无法推算。 */
-    val sampleAt: Long? get() = if (ageMs > 0) receivedAt - ageMs else null
+    /** 采样时刻：V2 用载荷里的 sampled_at_ms，没有时回退到 V1 的 age_ms 推算。 */
+    val sampleAt: Long? get() = sampledAtMs ?: if (ageMs > 0) receivedAt - ageMs else null
 
     fun ageSinceSampleMs(now: Long): Long = (now - (sampleAt ?: receivedAt)).coerceAtLeast(0)
 
@@ -85,6 +97,8 @@ data class RallyPoint(
     val ageMs: Long,
     val lifetimeMs: Long,
     val viaSender: Int,
+    /** V2：发布时刻（Unix 毫秒，0/缺省表示未知）。 */
+    val publishedAtMs: Long? = null,
 )
 
 enum class PositionState { FRESH, STALE, EXPIRED }
@@ -129,6 +143,22 @@ data class LogLine(val level: Level, val text: String) {
     enum class Level { INFO, WARN, ERROR }
 }
 
+/** V2 会话状态（能力版本、组号、设备号、终端号、收件箱等）。 */
+data class V2Ui(
+    val active: Boolean = false,
+    val capability: Int? = null,
+    val groupId: Long? = null,
+    val nodeId: Int? = null,
+    val role: Int? = null,
+    val deviceId: Long? = null,
+    val terminalId: String = "",
+    val bound: Boolean = false,
+    val groupName: String? = null,
+    val groupNameVersion: Long = 0,
+    val inboxNote: String? = null,
+    val lastSubmit: String? = null,
+)
+
 data class UiState(
     val ble: BleClient.State = BleClient.State.Idle,
     val peersFound: List<BleClient.Peer> = emptyList(),
@@ -148,6 +178,7 @@ data class UiState(
     val sharing: Boolean = false,
     val lastLocation: String? = null,
     val config: ConfigUi = ConfigUi(),
+    val v2: V2Ui = V2Ui(),
 )
 
 /**
@@ -163,10 +194,23 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     private var currentBoard: String? = null
     private var sharingJob: Job? = null
 
+    // ---- V2 会话 ----
+    private var v2GroupId: Long? = null
+    private var v2NodeId: Int? = null
+    private var v2Role: Int? = null
+    private var v2DeviceId: Long? = null
+    private var v2TerminalId: ByteArray = ByteArray(0)
+    private var v2TransferSeq = 0
+    private val v2PendingSubmits = HashMap<Int, String>()
+    private val v2Seen = HashSet<V2MessageKey>()
+    private var v2InboxBoot = 0L
+    private var v2InboxSeq = 0L
+    private val v2TerminalNames = HashMap<String, Pair<Long, String>>()
+    private val positions = LinkedHashMap<String, PeerPosition>()
+
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state
 
-    private val positions = LinkedHashMap<Int, PeerPosition>()
     private val texts = ArrayList<TextMessage>()
     private val rallies = LinkedHashMap<String, RallyPoint>()
     private val acks = ArrayList<AckRecord>()
@@ -185,7 +229,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                         currentBoard = s.name
                         addLog(LogLine.Level.INFO, "已连接 ${s.name ?: s.address}，MTU=${s.mtu}")
                         store.beginSession(SessionRecord(s.name, System.currentTimeMillis(), s.mtu))
-                        refreshBoardConfig()
+                        onConnected()
                     }
                     is BleClient.State.Failed -> addLog(LogLine.Level.ERROR, s.reason)
                     else -> Unit
@@ -222,6 +266,9 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            ble.v2Records.collect { record -> handleV2Record(record) }
+        }
+        viewModelScope.launch {
             while (true) {
                 delay(1_000)
                 _state.value = _state.value.copy(now = System.currentTimeMillis())
@@ -236,12 +283,22 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             store.prune(KEEP_DAYS, MAX_ROWS)
             val stored = store.recentMessages(300)
             // 位置：按来源节点只保留最新的那条
-            stored.filter { it.payloadType == MwSpec.PAYLOAD_POSITION }
+            stored.filter { it.payloadType == MwSpec.PAYLOAD_POSITION || it.payloadType == V2Spec.PAYLOAD_POSITION }
                 .sortedByDescending { it.receivedAt }
                 .forEach { m ->
-                    if (positions.containsKey(m.messageId.sourceId)) return@forEach
-                    val pos = PositionPayload.decode(m.payload) ?: return@forEach
-                    positions[m.messageId.sourceId] = PeerPosition(
+                    val key = "node-${m.messageId.sourceId}"
+                    if (positions.containsKey(key)) return@forEach
+                    // V2 位置载荷是 16 字节（带采样时间），V1 是 8 字节
+                    val pos: GeoPosition
+                    var sampledAt: Long? = null
+                    if (m.payload.size == V2Spec.POSITION_PAYLOAD_LEN) {
+                        val tp = V2Payloads.decodeTimedPosition(m.payload) ?: return@forEach
+                        pos = GeoPosition(tp.lat, tp.lon)
+                        sampledAt = tp.atMs.takeIf { it > 0 }
+                    } else {
+                        pos = PositionPayload.decode(m.payload) ?: return@forEach
+                    }
+                    positions[key] = PeerPosition(
                         sourceId = m.messageId.sourceId,
                         lat = pos.lat,
                         lon = pos.lon,
@@ -253,6 +310,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                         hopLimit = m.hopLimit,
                         viaSender = m.senderId,
                         samples = 1,
+                        sampledAtMs = sampledAt,
                     )
                 }
             // 文字：时间正序
@@ -277,6 +335,286 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         }.onFailure { addLog(LogLine.Level.WARN, "读本地库失败：${it.message}") }
     }
 
+
+    // ---------------- V2 ----------------
+
+    /** 连接后先读能力版本：0x02 走 V2 业务封装，没有该特征或不是 02 就回退 V1。 */
+    private fun onConnected() {
+        viewModelScope.launch {
+            val cap = runCatching { ble.readCapabilityVersion() }.getOrNull()
+            if (cap == V2Spec.VERSION) {
+                ble.enterV2Mode()
+                startV2()
+            } else {
+                ble.leaveV2Mode()
+                _state.value = _state.value.copy(v2 = V2Ui(active = false, capability = cap))
+                refreshBoardConfig()
+            }
+        }
+    }
+
+    private suspend fun startV2() {
+        val board = currentBoard ?: "板子"
+        val cfgRaw = runCatching { ble.readConfig() }.getOrNull()
+        val cfg = GroupConfig.decode(cfgRaw)
+        val deviceId = runCatching { ble.readDeviceId() }.getOrNull()
+        val terminal = TerminalIdentity.ensure(getApplication())
+        v2TerminalId = terminal
+        v2DeviceId = deviceId
+        v2GroupId = cfg?.groupId
+        v2NodeId = cfg?.slot
+        v2Role = cfg?.role
+        val bound = runCatching { ble.bindTerminal(terminal) }.getOrDefault(false)
+        val cursor = TerminalIdentity.loadCursor(getApplication(), cfg?.groupId, deviceId, terminal)
+        v2InboxBoot = cursor.first
+        v2InboxSeq = cursor.second
+        sendInboxSync()
+        val groupText = if (cfg == null) "未配组（读回全零）"
+        else "组号 ${cfg.groupHex()} · ${GroupConfig.slotName(cfg.slot)} · ${GroupConfig.roleName(cfg.role)}"
+        _state.value = _state.value.copy(
+            v2 = V2Ui(
+                active = true,
+                capability = V2Spec.VERSION,
+                groupId = cfg?.groupId,
+                nodeId = cfg?.slot,
+                role = cfg?.role,
+                deviceId = deviceId,
+                terminalId = TerminalIdentity.formatUuid(terminal),
+                bound = bound,
+                inboxNote = if (cfg == null) "未配组：先在「配置」页建组并写入" else null,
+            ),
+            config = _state.value.config.copy(
+                groupId = cfg?.groupId ?: _state.value.config.groupId,
+                boardText = "$board：$groupText",
+            ),
+        )
+        addLog(
+            LogLine.Level.INFO,
+            "V2 模式：$groupText；设备号 ${deviceId?.let { GroupConfig.hex(it) } ?: "未知"}；" +
+                "终端 ${TerminalIdentity.formatUuid(terminal)}；已绑定=$bound",
+        )
+    }
+
+    private fun nextTransferId(): Int {
+        v2TransferSeq = (v2TransferSeq + 1) and 0xFFFF
+        return v2TransferSeq
+    }
+
+    private fun sendInboxSync() {
+        val tid = nextTransferId()
+        val record = V2Ble.encodeInboxSync(v2InboxBoot, v2InboxSeq)
+        viewModelScope.launch { ble.writeV2Record(record, tid) }
+    }
+
+    private fun handleV2Record(record: ByteArray) {
+        when (V2Ble.recordType(record)) {
+            V2Ble.REC_INBOX_ITEM -> V2Ble.parseInboxItem(record)?.let(::handleV2InboxItem)
+            V2Ble.REC_INBOX_STATUS -> V2Ble.parseInboxStatus(record)?.let { s ->
+                _state.value = _state.value.copy(
+                    v2 = _state.value.v2.copy(
+                        inboxNote = if (s.cleared > v2InboxSeq) "部分离线历史可能已过期（已清除到第 ${s.cleared} 条）" else null,
+                    ),
+                )
+            }
+            V2Ble.REC_SUBMIT_RESULT -> V2Ble.parseSubmitResult(record)?.let(::handleV2SubmitResult)
+        }
+    }
+
+    private fun handleV2InboxItem(item: V2Ble.InboxItem) {
+        val parsed = V2FrameCodec.parse(item.dataFrame)
+        if (parsed is V2ParseResult.Ok && parsed.frame is V2Frame.Data) {
+            handleV2Data(parsed.frame)
+        } else {
+            addProblem("V2 收件箱记录解析失败：$parsed")
+        }
+        // 读取进度只前进不后退；保存后回 INBOX_ACK
+        if (item.tokenBoot > v2InboxBoot ||
+            (item.tokenBoot == v2InboxBoot && item.tokenSeq > v2InboxSeq)
+        ) {
+            v2InboxBoot = item.tokenBoot
+            v2InboxSeq = item.tokenSeq
+            TerminalIdentity.saveCursor(
+                getApplication(), v2GroupId, v2DeviceId, v2TerminalId, v2InboxBoot, v2InboxSeq,
+            )
+        }
+        val tid = nextTransferId()
+        val ack = V2Ble.encodeInboxAck(item.tokenBoot, item.tokenSeq)
+        viewModelScope.launch { ble.writeV2Record(ack, tid) }
+    }
+
+    private fun handleV2Data(frame: V2Frame.Data) {
+        if (v2GroupId != null && frame.groupId != v2GroupId) {
+            addProblem("收到异组 V2 帧（组号不匹配），已丢弃")
+            return
+        }
+        if (!v2Seen.add(frame.key)) return
+        val now = System.currentTimeMillis()
+        val terminalHex = TerminalIdentity.bytesToHex(frame.terminalId)
+        when (frame.payloadType) {
+            V2Spec.PAYLOAD_TEXT -> {
+                val text = V2Payloads.decodeText(frame.payload) ?: run {
+                    addProblem("V2 文本载荷不合法"); return
+                }
+                texts.add(TextMessage(frame.sourceId, frame.destinationId, frame.messageId, text, now, frame.hopCount))
+                if (texts.size > 50) texts.removeAt(0)
+                addLog(LogLine.Level.INFO, "节点${frame.sourceId} 文字：$text")
+                persistV2(frame, now)
+            }
+            V2Spec.PAYLOAD_POSITION -> {
+                val p = V2Payloads.decodeTimedPosition(frame.payload) ?: run {
+                    addProblem("V2 位置载荷不合法（要求 16 字节）"); return
+                }
+                val k = if (frame.terminalId.any { it != 0.toByte() }) terminalHex else "node-${frame.sourceId}"
+                val prev = positions[k]
+                positions[k] = PeerPosition(
+                    sourceId = frame.sourceId,
+                    lat = p.lat,
+                    lon = p.lon,
+                    receivedAt = now,
+                    ageMs = frame.ageMs,
+                    lifetimeMs = frame.lifetimeMs,
+                    priority = frame.priority,
+                    hopCount = frame.hopCount,
+                    hopLimit = frame.hopLimit,
+                    viaSender = frame.senderId,
+                    samples = (prev?.samples ?: 0) + 1,
+                    terminalId = terminalHex,
+                    sampledAtMs = p.atMs.takeIf { it > 0 },
+                )
+                persistV2(frame, now)
+                addLog(
+                    LogLine.Level.INFO,
+                    "V2 位置：%.6f, %.6f（采样 %s）".format(
+                        p.lat, p.lon, if (p.atMs > 0) timeFmt.format(Date(p.atMs)) else "未知",
+                    ),
+                )
+            }
+            V2Spec.PAYLOAD_RALLY -> {
+                val p = V2Payloads.decodeTimedPosition(frame.payload) ?: run {
+                    addProblem("V2 集合点载荷不合法（要求 16 字节）"); return
+                }
+                rallies["v2:$terminalHex:${frame.messageId}"] = RallyPoint(
+                    sourceId = frame.sourceId,
+                    lat = p.lat,
+                    lon = p.lon,
+                    receivedAt = now,
+                    ageMs = frame.ageMs,
+                    lifetimeMs = frame.lifetimeMs,
+                    viaSender = frame.senderId,
+                    publishedAtMs = p.atMs.takeIf { it > 0 },
+                )
+                persistV2(frame, now)
+                addLog(
+                    LogLine.Level.INFO,
+                    "V2 集合点：%.6f, %.6f（发布 %s）".format(
+                        p.lat, p.lon, if (p.atMs > 0) timeFmt.format(Date(p.atMs)) else "未知",
+                    ),
+                )
+            }
+            V2Spec.PAYLOAD_TERMINAL_NAME -> {
+                val a = V2Payloads.decodeAnnouncement(frame.payload) ?: return
+                val prev = v2TerminalNames[terminalHex]
+                if (prev == null || a.version > prev.first) {
+                    v2TerminalNames[terminalHex] = a.version to a.name
+                    addLog(LogLine.Level.INFO, "终端名称：${a.name}（v${a.version}）")
+                }
+            }
+            V2Spec.PAYLOAD_GROUP_NAME -> {
+                val a = V2Payloads.decodeAnnouncement(frame.payload) ?: return
+                if (a.version > _state.value.v2.groupNameVersion) {
+                    _state.value = _state.value.copy(
+                        v2 = _state.value.v2.copy(groupName = a.name, groupNameVersion = a.version),
+                    )
+                    addLog(LogLine.Level.INFO, "组名：${a.name}（v${a.version}）")
+                }
+            }
+            V2Spec.PAYLOAD_PRIVATE -> {
+                val p = V2Payloads.decodePrivate(frame.payload) ?: return
+                texts.add(
+                    TextMessage(frame.sourceId, frame.destinationId, frame.messageId, "私聊：${p.text}", now, frame.hopCount),
+                )
+                if (texts.size > 50) texts.removeAt(0)
+                persistV2(frame, now)
+            }
+        }
+        _state.value = _state.value.copy(
+            positions = positions.values.sortedBy { it.sourceId },
+            texts = texts.toList(),
+            rallyPoints = rallies.values.sortedBy { it.sourceId },
+            now = now,
+        )
+    }
+
+    private fun handleV2SubmitResult(r: V2Ble.SubmitResult) {
+        val label = v2PendingSubmits.remove(r.transferId) ?: "V2 提交"
+        val ok = r.result == 0
+        val text = when (r.result) {
+            0 -> "本机已纳入处理"
+            1 -> "未配组"
+            2 -> "未绑定终端"
+            3 -> "目的地或载荷无效"
+            4 -> "发布权限不足（只有队长能发）"
+            5 -> "队列满"
+            6 -> "配置中"
+            else -> "未知结果 ${r.result}"
+        }
+        record(
+            SendAttempt(
+                label = label,
+                hex = "-",
+                ok = ok,
+                note = if (ok) "SUBMIT_RESULT：$text" + (r.key?.let { " · $it" } ?: "") else "节点拒绝：$text",
+            ),
+        )
+        _state.value = _state.value.copy(v2 = _state.value.v2.copy(lastSubmit = text))
+    }
+
+    private fun v2Submit(destination: Int, payloadType: Int, payload: ByteArray, label: String) {
+        if (!_state.value.v2.active) {
+            record(SendAttempt(label, "-", false, "当前不是 V2 模式"))
+            return
+        }
+        if (!V2Spec.validDestination(destination)) {
+            record(SendAttempt(label, "-", false, "目的地址不合法：$destination（1–254 或 65535）"))
+            return
+        }
+        val tid = nextTransferId()
+        val rec = V2Ble.encodeSubmit(destination, payloadType, payload)
+        v2PendingSubmits[tid] = label
+        _state.value = _state.value.copy(v2 = _state.value.v2.copy(lastSubmit = "已发出，等待 SUBMIT_RESULT"))
+        viewModelScope.launch {
+            val ok = ble.writeV2Record(rec, tid)
+            if (!ok) {
+                v2PendingSubmits.remove(tid)
+                record(SendAttempt(label, "-", false, "分片写入失败（可能断开或 MTU 不够）"))
+            } else {
+                record(SendAttempt(label, "-", true, "已写入 BLE，等 SUBMIT_RESULT（GATT 成功不等于已提交）"))
+            }
+        }
+    }
+
+    private fun persistV2(frame: V2Frame.Data, now: Long) {
+        runCatching {
+            store.saveMessage(
+                StoredMessage(
+                    messageId = frame.messageId,
+                    senderId = frame.senderId,
+                    receiverId = frame.receiverId,
+                    destinationId = frame.destinationId,
+                    priority = frame.priority,
+                    ageMs = frame.ageMs,
+                    lifetimeMs = frame.lifetimeMs,
+                    hopCount = frame.hopCount,
+                    hopLimit = frame.hopLimit,
+                    payloadType = frame.payloadType,
+                    payload = frame.payload,
+                    boardName = currentBoard,
+                    receivedAt = now,
+                ),
+            )
+        }.onFailure { addLog(LogLine.Level.WARN, "写本地库失败：${it.message}") }
+    }
+
     // ---------------- 对外动作 ----------------
 
     fun startScan() = ble.startScan()
@@ -293,7 +631,10 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         ble.disconnect()
+        ble.leaveV2Mode()
         assembler.reset()
+        v2PendingSubmits.clear()
+        _state.value = _state.value.copy(v2 = V2Ui())
     }
 
     fun clearProblems() {
@@ -306,6 +647,15 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
      * 与队友正在做的正式发送侧是同一条路，这里只是拿固定文本验证固件。
      */
     fun sendSubmitFrame(destination: Int, text: String) {
+        if (_state.value.v2.active) {
+            val payload = V2Payloads.encodeText(text)
+            if (payload == null) {
+                record(SendAttempt("V2 文本", "-", false, "文本为空或超过 ${V2Spec.PAYLOAD_MAX} 字节"))
+                return
+            }
+            v2Submit(destination, V2Spec.PAYLOAD_TEXT, payload, "V2 文本（$destination）")
+            return
+        }
         val bytes = try {
             Submission.bytes(Submission.text(destination, text))
         } catch (e: IllegalArgumentException) {
@@ -327,6 +677,10 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
      * 联调用：走「纯文本」路径（不带帧头），节点把它当 UTF-8，目的节点取目的特征的当前值。
      */
     fun sendPlaintext(destination: Int, text: String) {
+        if (_state.value.v2.active) {
+            record(SendAttempt("纯文本", "-", false, "V2 固件不接受 RX 上的裸文本，请用文本提交（类型 1）"))
+            return
+        }
         val payload = text.toByteArray(Charsets.UTF_8)
         if (payload.isEmpty()) {
             record(SendAttempt("纯文本", "-", false, "文本为空"))
@@ -423,9 +777,10 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             val cfg = when (result) {
                 is ConfigWriteResult.Ok -> {
                     val read = GroupConfig.decode(result.readBack)
-                    if (read != null && read.groupId == intent.groupId &&
-                        read.slot == intent.slot && read.role == intent.role
-                    ) {
+                    // V2 要求：读回长度恰好 12 且全部字节与写入相同（含版本和保留字节）才算保存
+                    val exact = result.readBack.size == GroupConfig.SIZE &&
+                        result.readBack.contentEquals(intent.encode())
+                    if (exact && read != null) {
                         ConfigUi(
                             groupId = pending,
                             boardText = "$board：组号 ${read.groupHex()} · ${GroupConfig.slotName(read.slot)} · ${GroupConfig.roleName(read.role)}",
@@ -484,8 +839,19 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 位置发送 ----------------'
 
-    /** 直接发一个位置提交帧（8 字节 payload_type=2）。坐标越界会拒发。 */
-    fun sendPosition(destination: Int, lat: Double, lon: Double) {
+    /** 直接发一个位置提交帧。V1 是 8 字节 payload_type=2；V2 是 16 字节带采样时间。 */
+    fun sendPosition(destination: Int, lat: Double, lon: Double, sampledAtMs: Long = 0) {
+        if (_state.value.v2.active) {
+            val payload = try {
+                V2Payloads.encodeTimedPosition(lat, lon, sampledAtMs)
+            } catch (e: IllegalArgumentException) {
+                record(SendAttempt("V2 位置", "-", false, e.message ?: "坐标不合法"))
+                return
+            }
+            v2Submit(destination, V2Spec.PAYLOAD_POSITION, payload, "V2 位置（$destination）")
+            _state.value = _state.value.copy(lastLocation = "%.6f, %.6f".format(lat, lon))
+            return
+        }
         val bytes = try {
             Submission.bytes(Submission.position(destination, lat, lon))
         } catch (e: IllegalArgumentException) {
@@ -504,8 +870,24 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(lastLocation = "%.6f, %.6f".format(lat, lon))
     }
 
-    /** 发一个集合点（payload_type=3）：编码与位置相同，语义不同。 */
+    /** 发一个集合点（payload_type=3）：V1 8 字节；V2 16 字节带发布时间。 */
     fun sendRally(destination: Int, lat: Double, lon: Double) {
+        if (_state.value.v2.active) {
+            val role = _state.value.v2.role
+            if (role != GroupConfig.ROLE_LEADER) {
+                record(SendAttempt("V2 集合点", "-", false, "只有队长（节点 1）能发布集合点"))
+                return
+            }
+            val payload = try {
+                V2Payloads.encodeTimedPosition(lat, lon, System.currentTimeMillis())
+            } catch (e: IllegalArgumentException) {
+                record(SendAttempt("V2 集合点", "-", false, e.message ?: "坐标不合法"))
+                return
+            }
+            // 协议要求类型 3 发往默认群聊（0xFFFF）
+            v2Submit(V2Spec.BROADCAST, V2Spec.PAYLOAD_RALLY, payload, "V2 集合点")
+            return
+        }
         val bytes = try {
             Submission.bytes(Submission.rally(destination, lat, lon))
         } catch (e: IllegalArgumentException) {
@@ -531,7 +913,8 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             record(SendAttempt("位置", "-", false, "没有定位：室内/未授权。请用「手动坐标」发送"))
             return
         }
-        sendPosition(destination, loc.latitude, loc.longitude)
+        // V2 用采样时刻（Location.time），V1 忽略这个参数
+        sendPosition(destination, loc.latitude, loc.longitude, loc.time)
     }
 
     /** 每隔 [intervalMs] 毫秒取一次当前位置并发送，直到 stopSharing()。 */
@@ -637,8 +1020,9 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     addProblem("位置载荷不合法（长度 ${frame.payload.size} 字节，要求 8）：已拒收")
                     return
                 }
-                val prev = positions[frame.sourceId]
-                positions[frame.sourceId] = PeerPosition(
+                val posKey = "node-${frame.sourceId}"
+                val prev = positions[posKey]
+                positions[posKey] = PeerPosition(
                     sourceId = frame.sourceId,
                     lat = pos.lat,
                     lon = pos.lon,

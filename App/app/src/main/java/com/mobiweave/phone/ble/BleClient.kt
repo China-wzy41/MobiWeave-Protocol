@@ -45,6 +45,19 @@ class BleClient(private val context: Context) {
          * 固件目前还没有这个特征；没有时 App 会明确提示，而不是假装写成功。
          */
         val CONFIG_UUID: UUID = UUID.fromString("A1270001-6FAB-41A9-BCF1-E8A137970002")
+
+        /** V2：出厂设备号，Read，8 字节小端。 */
+        val DEVICE_ID_UUID: UUID = UUID.fromString("A1270001-6FAB-41A9-BCF1-E8A137970003")
+
+        /** V2：清除组配置，Write，8 字节小端旧组号。 */
+        val CLEAR_GROUP_UUID: UUID = UUID.fromString("A1270001-6FAB-41A9-BCF1-E8A137970004")
+
+        /** V2：绑定本连接的手机终端，Write，16 字节 UUID。 */
+        val BIND_TERMINAL_UUID: UUID = UUID.fromString("A1270001-6FAB-41A9-BCF1-E8A137970005")
+
+        /** V2：业务封装能力版本，Read，1 字节（当前为 0x02）。 */
+        val V2_CAP_UUID: UUID = UUID.fromString("A1270001-6FAB-41A9-BCF1-E8A137970006")
+
         const val REQUESTED_MTU = 247
 
         /** 板子的广播名各家不同：A 那边看到的是 "UART Service"，自己烧的可能是 node-1 / ESP32-S3。 */
@@ -81,6 +94,21 @@ class BleClient(private val context: Context) {
     val writeErrors: SharedFlow<String> = _writeErrors
     private val _warnings = MutableStateFlow<List<String>>(emptyList())
     val warnings: StateFlow<List<String>> = _warnings
+
+    /** V2 业务记录（去掉 6 字节分片头、收齐后的整条记录）。 */
+    private val _v2Records = MutableSharedFlow<ByteArray>(extraBufferCapacity = 64)
+    val v2Records: SharedFlow<ByteArray> = _v2Records
+
+    /** 当前是否按 V2 业务封装收发。由 ViewModel 在读到能力版本 0x02 后打开。 */
+    var v2Mode: Boolean = false
+        private set
+
+    private val v2Assembler = V2Ble.Reassembler()
+
+    private var deviceIdChar: BluetoothGattCharacteristic? = null
+    private var clearGroupChar: BluetoothGattCharacteristic? = null
+    private var bindTerminalChar: BluetoothGattCharacteristic? = null
+    private var capChar: BluetoothGattCharacteristic? = null
 
     private var gatt: BluetoothGatt? = null
     private var rxChar: BluetoothGattCharacteristic? = null
@@ -177,6 +205,12 @@ class BleClient(private val context: Context) {
         txChar = null
         destChar = null
         configChar = null
+        deviceIdChar = null
+        clearGroupChar = null
+        bindTerminalChar = null
+        capChar = null
+        v2Mode = false
+        v2Assembler.reset()
         mtu = 23
         _state.value = State.Idle
     }
@@ -217,6 +251,10 @@ class BleClient(private val context: Context) {
             txChar = service.getCharacteristic(TX_UUID)
             destChar = service.getCharacteristic(DEST_UUID)
             configChar = service.getCharacteristic(CONFIG_UUID)
+            deviceIdChar = service.getCharacteristic(DEVICE_ID_UUID)
+            clearGroupChar = service.getCharacteristic(CLEAR_GROUP_UUID)
+            bindTerminalChar = service.getCharacteristic(BIND_TERMINAL_UUID)
+            capChar = service.getCharacteristic(V2_CAP_UUID)
             val tx = txChar
             if (tx == null) {
                 _state.value = State.Failed("没有 TX 特征，收不到数据")
@@ -233,7 +271,7 @@ class BleClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
         ) {
-            _incoming.tryEmit(value)
+            onNotify(value)
         }
 
         @Deprecated("Android 12 及以下走这个重载")
@@ -243,7 +281,7 @@ class BleClient(private val context: Context) {
         ) {
             @Suppress("DEPRECATION")
             val value = characteristic.value ?: return
-            _incoming.tryEmit(value)
+            onNotify(value)
         }
 
         override fun onCharacteristicRead(
@@ -346,7 +384,7 @@ class BleClient(private val context: Context) {
     private fun onWriteCallback(status: Int) {
         writeAcks.tryEmit(status == BluetoothGatt.GATT_SUCCESS)
         if (status != BluetoothGatt.GATT_SUCCESS) {
-            val text = "节点拒绝了这次写入（GATT 状态码 $status）——常见原因是固件不支持该载荷类型"
+            val text = "节点拒绝了这次写入（GATT 状态码 $status）——可能是固件不支持该特征/载荷，或当前不在配置模式"
             warn(text)
             _writeErrors.tryEmit(text)
         }
@@ -404,6 +442,88 @@ class BleClient(private val context: Context) {
         val characteristic = configChar ?: return null
         val g = gatt ?: return null
         return readCharacteristic(g, characteristic)
+    }
+
+    // ---------------- V2 ----------------
+
+    private fun onNotify(value: ByteArray) {
+        if (!v2Mode) {
+            _incoming.tryEmit(value)
+            return
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (v2Assembler.isStale(now)) v2Assembler.reset()
+        val record = v2Assembler.feed(value, now)
+        if (record != null) _v2Records.tryEmit(record)
+    }
+
+    /** ViewModel 在读到能力版本 0x02 后调用；退出连接时复位。 */
+    fun enterV2Mode() {
+        v2Mode = true
+        v2Assembler.reset()
+    }
+
+    fun leaveV2Mode() {
+        v2Mode = false
+        v2Assembler.reset()
+    }
+
+    /** 读 V2 业务能力版本（特征 A127…0006）。旧固件没有这个特征时返回 null。 */
+    suspend fun readCapabilityVersion(): Int? {
+        val characteristic = capChar ?: return null
+        val g = gatt ?: return null
+        val bytes = readCharacteristic(g, characteristic) ?: return null
+        return if (bytes.isNotEmpty()) bytes[0].toInt() and 0xFF else null
+    }
+
+    /** 读出厂设备号（8 字节小端，特征 A127…0003）。 */
+    suspend fun readDeviceId(): Long? {
+        val characteristic = deviceIdChar ?: return null
+        val g = gatt ?: return null
+        val bytes = readCharacteristic(g, characteristic) ?: return null
+        if (bytes.size < 8) return null
+        return com.mobiweave.phone.protocol.V2FrameCodec.readLongLe(bytes, 0)
+    }
+
+    /** 绑定本连接的手机终端号（16 字节 UUID）。 */
+    suspend fun bindTerminal(terminalId: ByteArray): Boolean {
+        if (terminalId.size != 16) return false
+        val characteristic = bindTerminalChar ?: return false
+        return writeAndAwait(characteristic, terminalId, "终端绑定")
+    }
+
+    /** 清除组配置：写 8 字节小端旧组号。 */
+    suspend fun clearGroup(oldGroupId: Long): Boolean {
+        val characteristic = clearGroupChar ?: return false
+        val payload = ByteArray(8)
+        com.mobiweave.phone.protocol.V2FrameCodec.writeLongLe(payload, 0, oldGroupId)
+        return writeAndAwait(characteristic, payload, "清除组配置")
+    }
+
+    /**
+     * 发一条 V2 业务记录：按 MTU 分片，逐片等 GATT 响应。
+     * @return 是否全部分片写入成功（业务是否接受还要等 SUBMIT_RESULT）
+     */
+    suspend fun writeV2Record(record: ByteArray, transferId: Int): Boolean {
+        val rx = rxChar ?: return false
+        if (gatt == null) return false
+        val maxChunk = (mtu - 3 - V2Ble.HEADER_LEN).coerceAtLeast(1)
+        for (part in V2Ble.fragments(transferId, record, maxChunk)) {
+            if (!enqueue(rx, part, "V2 记录")) return false
+            val ack = kotlinx.coroutines.withTimeoutOrNull(2_000) { writeAcks.first() }
+            if (ack != true) return false
+        }
+        return true
+    }
+
+    private suspend fun writeAndAwait(
+        characteristic: BluetoothGattCharacteristic,
+        data: ByteArray,
+        label: String,
+    ): Boolean {
+        if (!enqueue(characteristic, data, label)) return false
+        val ack = kotlinx.coroutines.withTimeoutOrNull(2_000) { writeAcks.first() }
+        return ack == true
     }
 
     private suspend fun readCharacteristic(

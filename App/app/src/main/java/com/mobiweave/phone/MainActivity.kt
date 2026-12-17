@@ -100,7 +100,10 @@ private fun AppRoot(vm: ReceiveViewModel) {
                         Text(
                             when (conn) {
                                 is BleClient.State.Connected ->
-                                    "已连接 ${conn.name ?: conn.address} · MTU ${conn.mtu}"
+                                    "已连接 ${conn.name ?: conn.address} · MTU ${conn.mtu}" +
+                                        if (state.v2.active) {
+                                            " · V2" + (state.v2.groupName?.let { " · $it" } ?: "")
+                                        } else ""
                                 is BleClient.State.Connecting -> "连接中 ${conn.address}"
                                 else -> "接收节点坐标 · 数据来自 BLE"
                             },
