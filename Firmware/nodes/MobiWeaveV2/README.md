@@ -1,6 +1,8 @@
-# MobiWeave V2 通用节点固件 · 联调初稿
+# MobiWeave RV2.0 板端程序
 
-**在 Arduino IDE 打开 [MobiWeaveV2.ino](MobiWeaveV2.ino)。** 同一套代码烧到所有节点，队长和队员通过蓝牙写入配置。每块板都可以连手机、收发消息和转发。仅包含板端及其测试。已完成两种容量的 Arduino 编译和主机仿真，实板联调待做。
+**在 Arduino IDE 打开 [MobiWeaveV2.ino](MobiWeaveV2.ino)。** 同一套代码烧到所有节点，队长和队员通过蓝牙写入配置。每块板都可以连手机、收发消息和转发。
+
+12 月 17 日，A、B 板双向群聊收发通过。C 板复位后无法正常启动 RV2.0。双方手机的保存回执待补验。详见[测试记录](docs/Verification.md)。
 
 ![一条消息怎么走](docs/MobiWeave-V2.png)
 

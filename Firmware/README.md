@@ -2,9 +2,9 @@
 
 A 主责，B 配合协议，D 配合电脑串口。
 
-## V2 联调初稿
+## RV2.0 板端程序
 
-所有节点共用 [MobiWeaveV2 草图](nodes/MobiWeaveV2/MobiWeaveV2.ino)，通过 BLE 配组。8 MB 和 16 MB 目标均已编译，主机仿真通过，实板待测。见[烧录说明](nodes/MobiWeaveV2/README.md)、[手机联调卡](nodes/MobiWeaveV2/docs/Bringup.md)和[主机测试](tests/host-v2/)。
+所有节点共用 [MobiWeaveV2 草图](nodes/MobiWeaveV2/MobiWeaveV2.ino)，通过 BLE 配组。A、B 板已能双向收发群聊消息。C 板复位后无法正常启动 RV2.0。见[测试记录](nodes/MobiWeaveV2/docs/Verification.md)、[烧录说明](nodes/MobiWeaveV2/README.md)、[手机联调卡](nodes/MobiWeaveV2/docs/Bringup.md)和[电脑端测试代码](tests/host-v2/)。
 
 ## 当前发布
 

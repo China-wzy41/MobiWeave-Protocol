@@ -1,11 +1,26 @@
-# 验证记录 · V2 板端联调初稿
+# RV2.0 板端程序测试记录
+
+## 2026-12-17 实板测试
+
+A（wzy）和 F（zxw）一起测试了 RV2.0。A 板和 B 板都收到了对方发出的群聊消息。
+
+| 项目 | 结果 |
+|---|---|
+| BLE 配对、重连和配组 | 通过 |
+| 收件箱缓存和超时移除 | 通过 |
+| 广播转发、消息去重、邻居发现和路由学习 | 已观察到 |
+| 双方手机保存消息后的回执 | 待补验 |
+| C 板复位后启动 RV2.0 | 无法正常启动，NVS 回读（`READBACK`）失败，原因待查 |
+
+## 2026-12-17 电脑端测试
+
+26 项 NVS 诊断测试和 15 组协议测试共 41 项，全部通过。下方的协议测试表只列出电脑端用例。
 
 ## 版本与范围
 
 - 基线 `China-wzy41/MobiWeave-Protocol` 的 [V2 协议草案](../../../../docs/protocol/protocol-v2-draft.md)，基线提交 `933d0bc9dbc6995a77ea166442c7cc5f0828f7bc`。
 - 该版协议的 SHA-256 为 `d7347a9f11693604093b784394ea9b0d725b8beebc11fffdf8b00ca86a109eb4`。
 - 源码和仿真测试使用同一份 Wire、Board、Phone、Network、Routes 实现。主机模拟了存储、BLE 传输、时钟和无线收发，实际 Arduino 编译包含硬件适配层和 NimBLE。
-- 本次未连接 ESP32-S3、LoRa 模块和实体手机。没有执行真实烧录、空口测试或手机 App 互操作测试。下表不代表现场验收通过。
 
 ## 编译与镜像
 
@@ -20,9 +35,9 @@ Arduino CLI 1.3.1，Espressif esp32 3.3.4，ESP32S3 Dev Module，QIO 80MHz、OPI
 
 esptool 5.1.0 的 image-info 验证两套引导及应用镜像的校验和与镜像哈希均有效。[校验脚本](../tools/check_images.py)检查芯片类型、镜像 SHA-256、容量、分区表 MD5 及 NVS 区间，并对照 Arduino CLI 合并镜像核对引导程序、分区表和应用的偏移。
 
-## 主机测试
+## 电脑端协议测试用例
 
-使用 Python 3.12、g++ 14.2、C++17、AddressSanitizer 和 UndefinedBehaviorSanitizer，测试入口为 `bash Firmware/tests/host-v2/test.sh`。测试从仓库协议中提取十六进制样例，使用 Python 的 `binascii.crc_hqx` 独立复核 CRC。两条异组反例取自 [B 的异组验收样例](../../../../docs/ProjectLog/B_hsr/2026-12-15-V2多节点配组与群聊草案.md)。15 组全部通过，无内存或未定义行为检查报告。原始输出见 [checks.txt](checks.txt)。
+使用 Python 3.12、g++ 14.2、C++17、AddressSanitizer 和 UndefinedBehaviorSanitizer，测试入口为 `bash Firmware/tests/host-v2/test.sh`。测试从仓库协议中提取十六进制样例，使用 Python 的 `binascii.crc_hqx` 独立复核 CRC。两条异组反例取自 [B 的异组验收样例](../../../../docs/ProjectLog/B_hsr/2026-12-15-V2多节点配组与群聊草案.md)。该脚本只运行协议测试。原始输出见 [checks.txt](checks.txt)。
 
 | 组 | 关键断言 |
 |---|---|
@@ -37,9 +52,9 @@ esptool 5.1.0 的 image-info 验证两套引导及应用镜像的校验和与镜
 | airAck | 异组和错误邻居、消息键不匹配、成功、已持有、已过期 |
 | retries | 无线三次上限、BUSY、迟到确认、年龄递增、失效路径避让 |
 | routes | 多个候选、跳数预算、超时罚分、候选老化、终点与非终点跳数上限 |
-| threeBoards | 不直达的 A 和 C 通过 B 传名称、私聊和位置，检查转发、重试、收件人及补收时间戳 |
+| threeBoards | 用虚拟节点检查间接转发、重试、收件人及补收时间戳 |
 | capacity | 32 个待发位与 256 条去重表边界、满表 BUSY、队列满时仍本地交付群聊、优先级 |
 | recovery | 半帧、坏 CRC、粘包、跨 32 位时间边界、固定随机种子的 20,000 轮解析输入 |
 | boundaries | 同步初始化顺序、回环帧学习邻居、连续消息改道、维护清权、未配组、年龄上界、通知停顿后重启分片 |
 
-**实板优先检查**　先在两台手机上实测数字比对、绑定重试、系统配对恢复、CCCD 和协商 MTU。随后验证突然断电时 NVS 的表现、三板在真实半双工链路上的碰撞和超时、完整长帧与距离。按 [联调卡](Bringup.md) 记录结果。
+**下次联调**　先补验双方手机的保存回执，排查 C 板启动故障。后续测试步骤见[联调卡](Bringup.md)。
