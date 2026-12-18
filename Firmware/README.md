@@ -2,6 +2,10 @@
 
 A 主责，B 配合协议，D 配合电脑串口。
 
+## RV2.0 板端程序
+
+所有节点共用 [MobiWeaveV2 草图](nodes/MobiWeaveV2/MobiWeaveV2.ino)，通过 BLE 配组。A、B 板已能双向收发群聊消息。C 板复位后无法正常启动 RV2.0。见[测试记录](nodes/MobiWeaveV2/docs/Verification.md)、[烧录说明](nodes/MobiWeaveV2/README.md)、[手机联调卡](nodes/MobiWeaveV2/docs/Bringup.md)和[电脑端测试代码](tests/host-v2/)。
+
 ## 当前发布
 
 Arduino 优先打开 [RelyV1.6.1 发布说明](releases/RelyV1.6.1/README.md)内的源码；本次更新精简串口日志，保留 V1 无线帧和 BLE 通知格式。按目标板设置 `MW_NODE_ID`：A=1、C=2、B=3。发布包默认是 B。Flash 容量与分区以实板配置为准。
