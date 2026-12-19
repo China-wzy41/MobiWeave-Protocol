@@ -14,8 +14,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,10 +44,22 @@ fun ConfigScreen(
     onNewGroup: () -> Unit,
     onRefresh: () -> Unit,
     onWrite: (Int, Int) -> Unit,
+    onRenameTerminal: (String) -> Unit,
+    onRenameGroup: (String) -> Unit,
+    onResync: () -> Unit,
 ) {
     val cfg = state.config
     var slot by remember { mutableStateOf(GroupConfig.SLOT_A) }
     var role by remember { mutableStateOf(GroupConfig.ROLE_MEMBER) }
+    var terminalName by remember { mutableStateOf("") }
+    var groupName by remember { mutableStateOf("") }
+
+    LaunchedEffect(state.v2.myTerminalName) {
+        if (state.v2.myTerminalName.isNotEmpty()) terminalName = state.v2.myTerminalName
+    }
+    LaunchedEffect(state.v2.groupName) {
+        if (groupName.isEmpty() && state.v2.groupName != null) groupName = state.v2.groupName
+    }
 
     val connected = state.ble is com.mobiweave.phone.ble.BleClient.State.Connected
 
@@ -84,6 +98,45 @@ fun ConfigScreen(
                     state.v2.lastSubmit?.let {
                         Text("最近提交：$it", style = MaterialTheme.typography.bodySmall)
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text("本机终端名（类型 4 公告）", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = terminalName,
+                            onValueChange = { terminalName = it.take(48) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(onClick = { onRenameTerminal(terminalName) }) { Text("改名") }
+                    }
+                    Text(
+                        "改名后版本号 +1 并发布给全组；连接后会自动重发当前名称。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("组名（类型 5 公告，只有队长能发）", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = groupName,
+                            onValueChange = { groupName = it.take(48) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = { onRenameGroup(groupName) },
+                            enabled = state.v2.role == GroupConfig.ROLE_LEADER,
+                        ) { Text("发布") }
+                    }
+                    if (state.v2.role != GroupConfig.ROLE_LEADER) {
+                        Text(
+                            "当前板不是队长，只能接收组名。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AMBER,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = onResync) { Text("重新同步（配对/绑定/公告/收件箱）") }
                 }
             }
         }

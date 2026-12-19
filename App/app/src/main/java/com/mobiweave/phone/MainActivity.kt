@@ -165,6 +165,9 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     onNewGroup = vm::newGroup,
                     onRefresh = vm::refreshBoardConfig,
                     onWrite = vm::writeBoardConfig,
+                    onRenameTerminal = vm::updateTerminalName,
+                    onRenameGroup = vm::updateGroupName,
+                    onResync = vm::resyncV2,
                 )
                 else -> SendScreen(
                     state = state,
