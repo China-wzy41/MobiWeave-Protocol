@@ -12,10 +12,14 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,6 +110,27 @@ class BleClient(private val context: Context) {
     private val v2Assembler = V2Ble.Reassembler()
 
     private var deviceIdChar: BluetoothGattCharacteristic? = null
+
+    private val bondReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
+            @Suppress("DEPRECATION")
+            val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+            if (device == null || device.address != gatt?.device?.address) return
+            @Suppress("DEPRECATION")
+            val state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
+            if (state == BluetoothDevice.BOND_BONDED) warn("系统配对完成")
+        }
+    }
+
+    init {
+        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(bondReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            context.registerReceiver(bondReceiver, filter)
+        }
+    }
     private var clearGroupChar: BluetoothGattCharacteristic? = null
     private var bindTerminalChar: BluetoothGattCharacteristic? = null
     private var capChar: BluetoothGattCharacteristic? = null
@@ -455,6 +480,33 @@ class BleClient(private val context: Context) {
         if (v2Assembler.isStale(now)) v2Assembler.reset()
         val record = v2Assembler.feed(value, now)
         if (record != null) _v2Records.tryEmit(record)
+    }
+
+    /**
+     * 确保与当前板子已完成系统配对（V2 固件的所有 GATT 写都要求「已配对 + 已认证」）。
+     * 配对是数字比较：手机上看 6 位数字并确认，同时 30 秒内短按板上 BOOT。
+     */
+    suspend fun ensureBonded(timeoutMs: Long = 45_000): Boolean {
+        val device = gatt?.device ?: return false
+        if (device.bondState == BluetoothDevice.BOND_BONDED) return true
+        val started = runCatching {
+            if (device.bondState == BluetoothDevice.BOND_NONE) device.createBond() else true
+        }.getOrDefault(false)
+        if (!started) {
+            warn("系统没有启动配对（检查蓝牙权限），配对未完成")
+            return false
+        }
+        warn("开始配对：核对手机上的 6 位数字并确认，30 秒内短按板上 BOOT")
+        val ok = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            var bonded = false
+            while (!bonded) {
+                bonded = device.bondState == BluetoothDevice.BOND_BONDED
+                if (!bonded) delay(300)
+            }
+            true
+        }
+        if (ok != true) warn("配对未完成或超时：确认手机已点配对，并在 30 秒内短按板上 BOOT")
+        return ok == true
     }
 
     /** ViewModel 在读到能力版本 0x02 后调用；退出连接时复位。 */
