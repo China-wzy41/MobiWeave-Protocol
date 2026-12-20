@@ -18,6 +18,7 @@ A 主责，B 配合协议，D 配合电脑串口。
 
 ## 目录
 
+- [LoRa 一键初始化](experiments/LoRaOneKeyInit/README.md) 用于 DX-LR22-433T22D。串口发 `1` 写入并重启复核，发 `2` 只核对。参数依据为[实板读回截图](../Tests/raw/2026-12-07-three-node-ble-lora/LoRa-AT-readback.png)。
 - [nodes](nodes/)：开发中的中继源码 [MobiWeaveRelay](nodes/MobiWeaveRelay/)。[fixed-nodes](nodes/fixed-nodes/README.md) 是更早的节点说明，里面没有可烧录的草图。
 - [releases](releases/)：[RV2.1 当前发布](releases/RV2.1/README.md)、[RV2.0](releases/RV2.0/README.md)、[RelyV1.6.1](releases/RelyV1.6.1/README.md)（源码与主机测试），[RelyV1.6 历史快照](releases/RelyV1.6/README.md)。
 - [hardware](hardware/硬件清单与接线.md)：接线、板记录和 [开发环境与烧录](hardware/开发环境与烧录.md)。[板1、板2](hardware/2026-11-17-ESP32-LoRa成功板记录.md)。[芯路城资料](hardware/vendor/xinlu-esp32s3/README.md)。
