@@ -49,6 +49,7 @@ fun ConfigScreen(
     onRenameTerminal: (String) -> Unit,
     onRenameGroup: (String) -> Unit,
     onResync: () -> Unit,
+    onSetProtocolMode: (ProtocolMode) -> Unit,
 ) {
     val cfg = state.config
     var slot by remember { mutableStateOf(GroupConfig.SLOT_A) }
@@ -70,6 +71,34 @@ fun ConfigScreen(
         modifier = Modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text("协议模式（V1 / V2）", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "自动：连上后读能力特征 A127…0006，0x02 走 V2，否则走 V1。也可以强制指定（测旧固件或识别异常时用）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(ProtocolMode.AUTO, ProtocolMode.V1, ProtocolMode.V2).forEach { m ->
+                        FilterChip(
+                            selected = state.protocolMode == m,
+                            onClick = { onSetProtocolMode(m) },
+                            label = { Text(m.label) },
+                        )
+                    }
+                }
+                Text(
+                    "当前：${state.protocolMode.label}；读到能力版本：" +
+                        (state.v2.capability?.let { "0x%02x".format(it) } ?: "未读到"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
         if (state.v2.active) {
             Card {
                 Column(Modifier.padding(12.dp)) {
