@@ -14,14 +14,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,17 +46,59 @@ fun ConfigScreen(
     onNewGroup: () -> Unit,
     onRefresh: () -> Unit,
     onWrite: (Int, Int) -> Unit,
+    onRenameTerminal: (String) -> Unit,
+    onRenameGroup: (String) -> Unit,
+    onResync: () -> Unit,
+    onSetProtocolMode: (ProtocolMode) -> Unit,
 ) {
     val cfg = state.config
     var slot by remember { mutableStateOf(GroupConfig.SLOT_A) }
     var role by remember { mutableStateOf(GroupConfig.ROLE_MEMBER) }
+    var terminalName by remember { mutableStateOf("") }
+    var groupName by remember { mutableStateOf("") }
+
+    LaunchedEffect(state.v2.myTerminalName) {
+        if (state.v2.myTerminalName.isNotEmpty()) terminalName = state.v2.myTerminalName
+    }
+    LaunchedEffect(state.v2.groupName) {
+        if (groupName.isEmpty() && state.v2.groupName != null) groupName = state.v2.groupName
+    }
 
     val connected = state.ble is com.mobiweave.phone.ble.BleClient.State.Connected
+    val clipboard = LocalClipboardManager.current
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Card {
+            Column(Modifier.padding(12.dp)) {
+                Text("协议模式（V1 / V2）", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "自动：连上后读能力特征 A127…0006，0x02 走 V2，否则走 V1。也可以强制指定（测旧固件或识别异常时用）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(ProtocolMode.AUTO, ProtocolMode.V1, ProtocolMode.V2).forEach { m ->
+                        FilterChip(
+                            selected = state.protocolMode == m,
+                            onClick = { onSetProtocolMode(m) },
+                            label = { Text(m.label) },
+                        )
+                    }
+                }
+                Text(
+                    "当前：${state.protocolMode.label}；读到能力版本：" +
+                        (state.v2.capability?.let { "0x%02x".format(it) } ?: "未读到"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
         if (state.v2.active) {
             Card {
                 Column(Modifier.padding(12.dp)) {
@@ -84,6 +130,45 @@ fun ConfigScreen(
                     state.v2.lastSubmit?.let {
                         Text("最近提交：$it", style = MaterialTheme.typography.bodySmall)
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text("本机终端名（类型 4 公告）", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = terminalName,
+                            onValueChange = { terminalName = it.take(48) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(onClick = { onRenameTerminal(terminalName) }) { Text("改名") }
+                    }
+                    Text(
+                        "改名后版本号 +1 并发布给全组；连接后会自动重发当前名称。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("组名（类型 5 公告，只有队长能发）", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = groupName,
+                            onValueChange = { groupName = it.take(48) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = { onRenameGroup(groupName) },
+                            enabled = state.v2.role == GroupConfig.ROLE_LEADER,
+                        ) { Text("发布") }
+                    }
+                    if (state.v2.role != GroupConfig.ROLE_LEADER) {
+                        Text(
+                            "当前板不是队长，只能接收组名。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AMBER,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = onResync) { Text("重新同步（配对/绑定/公告/收件箱）") }
                 }
             }
         }
@@ -104,12 +189,21 @@ fun ConfigScreen(
                 cfg.groupId?.let { g ->
                     Spacer(Modifier.height(8.dp))
                     Text("当前组号", style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        GroupConfig.hex(g),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AMBER,
-                    )
+                    Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            GroupConfig.hex(g),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AMBER,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        OutlinedButton(
+                            onClick = { clipboard.setText(AnnotatedString(GroupConfig.hex(g))) },
+                        ) { Text("复制") }
+                    }
                 }
             }
         }

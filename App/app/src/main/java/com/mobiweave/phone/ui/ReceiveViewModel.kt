@@ -175,9 +175,18 @@ data class V2Ui(
     val bound: Boolean = false,
     val groupName: String? = null,
     val groupNameVersion: Long = 0,
+    /** 本机终端名称（类型 4 公告用）。 */
+    val myTerminalName: String = "",
     val inboxNote: String? = null,
     val lastSubmit: String? = null,
 )
+
+/** 连接时使用的协议模式：自动按能力特征判断，或强制 V1 / V2。 */
+enum class ProtocolMode(val label: String) {
+    AUTO("自动"),
+    V1("V1（旧固件）"),
+    V2("V2"),
+}
 
 data class UiState(
     val ble: BleClient.State = BleClient.State.Idle,
@@ -199,6 +208,7 @@ data class UiState(
     val lastLocation: String? = null,
     val config: ConfigUi = ConfigUi(),
     val v2: V2Ui = V2Ui(),
+    val protocolMode: ProtocolMode = ProtocolMode.AUTO,
     val privateMessages: List<PrivateMessage> = emptyList(),
     val contacts: List<Contact> = emptyList(),
 )
@@ -245,6 +255,11 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.CHINA)
 
     init {
+        _state.value = _state.value.copy(
+            protocolMode = runCatching {
+                ProtocolMode.valueOf(TerminalIdentity.protocolMode(app))
+            }.getOrDefault(ProtocolMode.AUTO),
+        )
         viewModelScope.launch {
             ble.state.collect { s ->
                 _state.value = _state.value.copy(ble = s)
@@ -367,18 +382,39 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     private fun onConnected() {
         viewModelScope.launch {
             val cap = runCatching { ble.readCapabilityVersion() }.getOrNull()
-            if (cap == V2Spec.VERSION) {
+            val mode = _state.value.protocolMode
+            val useV2 = when (mode) {
+                ProtocolMode.AUTO -> cap == V2Spec.VERSION
+                ProtocolMode.V2 -> true
+                ProtocolMode.V1 -> false
+            }
+            if (useV2) {
                 ble.enterV2Mode()
-                startV2()
+                addLog(
+                    LogLine.Level.INFO,
+                    if (mode == ProtocolMode.V2 && cap != V2Spec.VERSION) "按手动选择进入 V2（能力版本未读到）"
+                    else "检测到 V2 固件，检查系统配对",
+                )
+                val bonded = runCatching { ble.ensureBonded() }.getOrDefault(false)
+                if (!bonded) {
+                    addLog(
+                        LogLine.Level.WARN,
+                        "配对未完成：请在手机上确认配对（核对 6 位数字），30 秒内短按板上 BOOT；随后重连或到「配置」页点「重新同步」",
+                    )
+                }
+                startV2(bonded, cap)
             } else {
                 ble.leaveV2Mode()
                 _state.value = _state.value.copy(v2 = V2Ui(active = false, capability = cap))
+                if (mode == ProtocolMode.V1 && cap == V2Spec.VERSION) {
+                    addLog(LogLine.Level.WARN, "手动强制 V1：这块板读到的能力版本是 0x02（V2），V1 帧大概率被拒")
+                }
                 refreshBoardConfig()
             }
         }
     }
 
-    private suspend fun startV2() {
+    private suspend fun startV2(bonded: Boolean, detectedCapability: Int? = null) {
         val board = currentBoard ?: "板子"
         val cfgRaw = runCatching { ble.readConfig() }.getOrNull()
         val cfg = GroupConfig.decode(cfgRaw)
@@ -389,7 +425,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         v2GroupId = cfg?.groupId
         v2NodeId = cfg?.slot
         v2Role = cfg?.role
-        val bound = runCatching { ble.bindTerminal(terminal) }.getOrDefault(false)
+        val bound = if (bonded) bindWithRetry() else false
         // 收件箱游标存在 SQLite 里，和消息入库同一个事务，避免"消息没存却推进了游标"
         val cursor = if (cfg != null && deviceId != null) {
             runCatching {
@@ -404,7 +440,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(
             v2 = V2Ui(
                 active = true,
-                capability = V2Spec.VERSION,
+                capability = detectedCapability ?: V2Spec.VERSION,
                 groupId = cfg?.groupId,
                 nodeId = cfg?.slot,
                 role = cfg?.role,
@@ -412,6 +448,9 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 terminalId = TerminalIdentity.formatUuid(terminal),
                 bound = bound,
                 inboxNote = if (cfg == null) "未配组：先在「配置」页建组并写入" else null,
+                groupName = TerminalIdentity.groupName(getApplication(), cfg?.groupId ?: 0L)
+                    ?: _state.value.v2.groupName,
+                myTerminalName = TerminalIdentity.terminalName(getApplication(), terminal),
             ),
             config = _state.value.config.copy(
                 groupId = cfg?.groupId ?: _state.value.config.groupId,
@@ -423,6 +462,139 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             "V2 模式：$groupText；设备号 ${deviceId?.let { GroupConfig.hex(it) } ?: "未知"}；" +
                 "终端 ${TerminalIdentity.formatUuid(terminal)}；已绑定=$bound",
         )
+        // 连上并绑定后自动把本机终端名（和队长的组名）发给同组；之前漏了这一步，导致私聊找不到联系人
+        if (bound) publishAnnouncements()
+    }
+
+    /** 切换协议模式：自动 / 强制 V1 / 强制 V2；已连接时立刻按新模式重新识别。 */
+    fun setProtocolMode(mode: ProtocolMode) {
+        TerminalIdentity.saveProtocolMode(getApplication(), mode.name)
+        _state.value = _state.value.copy(protocolMode = mode)
+        addLog(LogLine.Level.INFO, "协议模式设为：${mode.label}")
+        if (_state.value.ble is BleClient.State.Connected) onConnected()
+    }
+
+    /** 手动重新同步：重新检查配对 → 读配置/设备号 → 绑定 → 重发公告 → 收件箱同步。 */
+    fun resyncV2() {
+        if (!_state.value.v2.active) {
+            record(SendAttempt("重新同步", "-", false, "当前不是 V2 模式"))
+            return
+        }
+        viewModelScope.launch {
+            addLog(LogLine.Level.INFO, "重新同步 V2：检查配对、绑定、公告、收件箱")
+            val bonded = runCatching { ble.ensureBonded() }.getOrDefault(false)
+            startV2(bonded)
+        }
+    }
+
+    /** 首次绑定被拒时按协议提示：短按 BOOT 授权后重写同一个 UUID。 */
+    private suspend fun bindWithRetry(): Boolean {
+        repeat(8) { i ->
+            if (runCatching { ble.bindTerminal(v2TerminalId) }.getOrDefault(false)) return true
+            if (i < 7) {
+                addLog(
+                    LogLine.Level.WARN,
+                    "绑定未完成（第 ${i + 1} 次）。首次登记需在 30 秒内短按板上 BOOT，App 稍后自动重试",
+                )
+                delay(3_000)
+            }
+        }
+        return false
+    }
+
+    private fun publishAnnouncements() {
+        publishTerminalName()
+        if (v2Role == GroupConfig.ROLE_LEADER) publishGroupName()
+    }
+
+    /** 发布本机终端名（类型 4，发往全组 0xFFFF）。版本号不改，重连时原样重发。 */
+    fun publishTerminalName() {
+        if (!_state.value.v2.active) return
+        val ctx = getApplication<Application>()
+        val group = v2GroupId ?: run {
+            record(SendAttempt("终端名公告", "-", false, "还没配组，不能发布终端名"))
+            return
+        }
+        val name = TerminalIdentity.terminalName(ctx, v2TerminalId)
+        var version = TerminalIdentity.terminalNameVersion(ctx, group, v2TerminalId)
+        if (version <= 0L) {
+            version = 1L
+            TerminalIdentity.setTerminalNameVersion(ctx, group, v2TerminalId, version)
+        }
+        val payload = V2Payloads.encodeAnnouncement(version, name) ?: run {
+            record(SendAttempt("终端名公告", "-", false, "终端名为空或超过 48 字节"))
+            return
+        }
+        _state.value = _state.value.copy(v2 = _state.value.v2.copy(myTerminalName = name))
+        v2Submit(V2Spec.BROADCAST, V2Spec.PAYLOAD_TERMINAL_NAME, payload, "终端名公告（$name）")
+    }
+
+    /** 改名：持久保存并把该组的名称版本号 +1，然后发布。 */
+    fun updateTerminalName(name: String) {
+        if (!_state.value.v2.active) return
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || trimmed.toByteArray(Charsets.UTF_8).size > V2Spec.NAME_MAX) {
+            record(SendAttempt("终端名公告", "-", false, "名称要 1–48 字节（UTF-8）"))
+            return
+        }
+        val group = v2GroupId ?: run {
+            record(SendAttempt("终端名公告", "-", false, "还没配组"))
+            return
+        }
+        val ctx = getApplication<Application>()
+        val version = TerminalIdentity.renameTerminal(ctx, group, v2TerminalId, trimmed)
+        val payload = V2Payloads.encodeAnnouncement(version, trimmed) ?: return
+        _state.value = _state.value.copy(v2 = _state.value.v2.copy(myTerminalName = trimmed))
+        v2Submit(V2Spec.BROADCAST, V2Spec.PAYLOAD_TERMINAL_NAME, payload, "终端名公告（$trimmed）")
+    }
+
+    /** 发布组名（类型 5，只有队长能发、发往全组 0xFFFF）。 */
+    fun publishGroupName() {
+        if (!_state.value.v2.active) return
+        if (v2Role != GroupConfig.ROLE_LEADER) {
+            record(SendAttempt("组名公告", "-", false, "只有队长（节点 1）能发布组名"))
+            return
+        }
+        val ctx = getApplication<Application>()
+        val group = v2GroupId ?: return
+        val name = TerminalIdentity.groupName(ctx, group) ?: run {
+            record(SendAttempt("组名公告", "-", false, "还没设置组名"))
+            return
+        }
+        var version = TerminalIdentity.groupNameVersion(ctx, group)
+        if (version <= 0L) {
+            version = 1L
+            TerminalIdentity.setGroupNameVersion(ctx, group, version)
+        }
+        val payload = V2Payloads.encodeAnnouncement(version, name) ?: run {
+            record(SendAttempt("组名公告", "-", false, "组名为空或超过 48 字节"))
+            return
+        }
+        v2Submit(V2Spec.BROADCAST, V2Spec.PAYLOAD_GROUP_NAME, payload, "组名公告（$name）")
+    }
+
+    /** 改组名：队长操作，保存并版本 +1 后发布。 */
+    fun updateGroupName(name: String) {
+        if (v2Role != GroupConfig.ROLE_LEADER) {
+            record(SendAttempt("组名公告", "-", false, "只有队长（节点 1）能发布组名"))
+            return
+        }
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || trimmed.toByteArray(Charsets.UTF_8).size > V2Spec.NAME_MAX) {
+            record(SendAttempt("组名公告", "-", false, "组名要 1–48 字节（UTF-8）"))
+            return
+        }
+        val group = v2GroupId ?: run {
+            record(SendAttempt("组名公告", "-", false, "还没配组"))
+            return
+        }
+        val ctx = getApplication<Application>()
+        val version = TerminalIdentity.renameGroup(ctx, group, trimmed)
+        val payload = V2Payloads.encodeAnnouncement(version, trimmed) ?: return
+        _state.value = _state.value.copy(
+            v2 = _state.value.v2.copy(groupName = trimmed, groupNameVersion = version),
+        )
+        v2Submit(V2Spec.BROADCAST, V2Spec.PAYLOAD_GROUP_NAME, payload, "组名公告（$trimmed）")
     }
 
     private fun nextTransferId(): Int {
@@ -907,7 +1079,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                         ConfigUi(
                             groupId = pending,
                             boardText = "$board：组号 ${read.groupHex()} · ${GroupConfig.slotName(read.slot)} · ${GroupConfig.roleName(read.role)}",
-                            message = "配置已保存",
+                            message = "配置已保存；请长按 BOOT 退出配置模式后点「重新同步」",
                             busy = false,
                             saved = true,
                         )
@@ -931,7 +1103,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     groupId = pending, boardText = "未连接", message = "连接已断开", busy = false,
                 )
                 ConfigWriteResult.WriteRejected -> ConfigUi(
-                    groupId = pending, boardText = "$board：写入被拒", message = "节点拒绝了这次写入", busy = false,
+                    groupId = pending, boardText = "$board：写入被拒", message = "写入被拒：确认板子在配置模式（长按 BOOT 约 3 秒）；不是本机管理或别人的旧组时，需在板上短按 BOOT 授权后再试", busy = false,
                 )
                 ConfigWriteResult.ReadFailed -> ConfigUi(
                     groupId = pending, boardText = "$board：读回失败", message = "写入成功但读回失败，未确认保存", busy = false,

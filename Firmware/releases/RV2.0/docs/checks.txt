@@ -1,0 +1,39 @@
+arduino-cli  Version: 1.3.1 Commit: 08ff7e2b Date: 2025-08-28T13:51:45Z
+esp32:esp32 3.3.4     4.0.0  esp32
+esp32:esp32:esp32s3:FlashSize=8M,PartitionScheme=default_8MB,FlashMode=qio,PSRAM=opi,USBMode=hwcdc,CDCOnBoot=default
+Sketch uses 618023 bytes (18%) of program storage space. Maximum is 3342336 bytes.
+Global variables use 103352 bytes (31%) of dynamic memory, leaving 224328 bytes for local variables. Maximum is 327680 bytes.
+esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,FlashMode=qio,PSRAM=opi,USBMode=hwcdc,CDCOnBoot=default
+Sketch uses 618039 bytes (19%) of program storage space. Maximum is 3145728 bytes.
+Global variables use 103352 bytes (31%) of dynamic memory, leaving 224328 bytes for local variables. Maximum is 327680 bytes.
+g++ (Debian 14.2.0-19) 14.2.0
+PASS vectors
+PASS validator
+PASS lifecycle
+PASS authorization
+PASS bleFragments
+PASS malformed
+PASS privateMail
+PASS offline
+PASS airAck
+PASS retries
+PASS routes
+PASS threeBoards
+PASS capacity
+PASS recovery
+PASS boundaries
+Board instance on host: 70216 bytes
+PASS 8 MB: ESP32-S3 images, hash, partition table, flash offsets, NVS gap
+PASS 16 MB: ESP32-S3 images, hash, partition table, flash offsets, NVS gap
+16M-bootloader.txt
+Checksum: 0x7a (valid)
+Validation hash: 72f26734165f0cc41b000e758ec93a0d035aa149a534db85baab7b4fdf07e2f3 (valid)
+8M-bootloader.txt
+Checksum: 0x7a (valid)
+Validation hash: 3cc2be75f8823ac2872ff0c3e01442aa942d184eb28389a0309811fb80e5aa21 (valid)
+16M-application.txt
+Checksum: 0x9b (valid)
+Validation hash: ae49a4e65dd54c9b413da7d8f5298a708a95c859b2a5f6608b5c40528a9d197a (valid)
+8M-application.txt
+Checksum: 0x8d (valid)
+Validation hash: 8b40d8e75fd84df7dbc9600e41bcb2f2cbbe81aa50886595a97bc2795a91fde2 (valid)

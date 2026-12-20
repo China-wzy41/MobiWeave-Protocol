@@ -69,33 +69,70 @@ object TerminalIdentity {
         return out
     }
 
-    // ---- 收件箱游标（按 组号+设备号+终端号 分开） ----
+    // ---- 协议模式：auto / V1 / V2（连接时强制指定） ----
 
-    private fun cursorKey(groupId: Long?, deviceId: Long?, terminalId: ByteArray): String =
-        "cursor_${groupId ?: 0}_${deviceId ?: 0}_${bytesToHex(terminalId)}"
+    fun protocolMode(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("protocol_mode", "auto") ?: "auto"
 
-    fun loadCursor(
-        context: Context,
-        groupId: Long?,
-        deviceId: Long?,
-        terminalId: ByteArray,
-    ): Pair<Long, Long> {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = prefs.getString(cursorKey(groupId, deviceId, terminalId), null) ?: return 0L to 0L
-        val parts = raw.split(':')
-        if (parts.size != 2) return 0L to 0L
-        return (parts[0].toLongOrNull() ?: 0L) to (parts[1].toLongOrNull() ?: 0L)
+    fun saveProtocolMode(context: Context, value: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("protocol_mode", value).apply()
     }
 
-    fun saveCursor(
-        context: Context,
-        groupId: Long?,
-        deviceId: Long?,
-        terminalId: ByteArray,
-        boot: Long,
-        seq: Long,
-    ) {
+    // ---- 终端名与组名（V2 类型 4/5 公告）：名称持久保存，版本号用于按新旧应用 ----
+
+    /** 终端名称；没设过时给一个默认名（用终端号后 4 位）。 */
+    fun terminalName(context: Context, terminalId: ByteArray): String {
+        val hex = bytesToHex(terminalId)
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("terminal_name_$hex", null)
+        if (!saved.isNullOrBlank()) return saved
+        return "手机-" + hex.takeLast(4).uppercase()
+    }
+
+    /** 改名，同时把该 (组号, 终端号) 的名称版本号 +1；返回新版本（首次为 1）。 */
+    fun renameTerminal(context: Context, groupId: Long, terminalId: ByteArray, name: String): Long {
+        val hex = bytesToHex(terminalId)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        prefs.edit().putString(cursorKey(groupId, deviceId, terminalId), "$boot:$seq").apply()
+        val key = "terminal_name_ver_${groupId}_$hex"
+        val next = (prefs.getLong(key, 0L)).let { if (it <= 0L) 1L else it + 1 }
+        prefs.edit()
+            .putString("terminal_name_$hex", name)
+            .putLong(key, next)
+            .apply()
+        return next
+    }
+
+    fun terminalNameVersion(context: Context, groupId: Long, terminalId: ByteArray): Long =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong("terminal_name_ver_${groupId}_${bytesToHex(terminalId)}", 0L)
+
+    fun setTerminalNameVersion(context: Context, groupId: Long, terminalId: ByteArray, version: Long) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("terminal_name_ver_${groupId}_${bytesToHex(terminalId)}", version)
+            .apply()
+    }
+
+    fun groupName(context: Context, groupId: Long): String? {
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("group_name_$groupId", null)
+        return saved
+    }
+
+    /** 改组名，版本从 1 开始递增；返回新版本。 */
+    fun renameGroup(context: Context, groupId: Long, name: String): Long {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val key = "group_name_ver_$groupId"
+        val next = prefs.getLong(key, 0L).let { if (it <= 0L) 1L else it + 1 }
+        prefs.edit().putString("group_name_$groupId", name).putLong(key, next).apply()
+        return next
+    }
+
+    fun groupNameVersion(context: Context, groupId: Long): Long =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("group_name_ver_$groupId", 0L)
+
+    fun setGroupNameVersion(context: Context, groupId: Long, version: Long) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("group_name_ver_$groupId", version).apply()
     }
 }
