@@ -69,6 +69,16 @@ object TerminalIdentity {
         return out
     }
 
+    // ---- 协议模式：auto / V1 / V2（连接时强制指定） ----
+
+    fun protocolMode(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("protocol_mode", "auto") ?: "auto"
+
+    fun saveProtocolMode(context: Context, value: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("protocol_mode", value).apply()
+    }
+
     // ---- 终端名与组名（V2 类型 4/5 公告）：名称持久保存，版本号用于按新旧应用 ----
 
     /** 终端名称；没设过时给一个默认名（用终端号后 4 位）。 */

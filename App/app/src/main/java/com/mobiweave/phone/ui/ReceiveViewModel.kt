@@ -180,6 +180,13 @@ data class V2Ui(
     val lastSubmit: String? = null,
 )
 
+/** 连接时使用的协议模式：自动按能力特征判断，或强制 V1 / V2。 */
+enum class ProtocolMode(val label: String) {
+    AUTO("自动"),
+    V1("V1（旧固件）"),
+    V2("V2"),
+}
+
 data class UiState(
     val ble: BleClient.State = BleClient.State.Idle,
     val peersFound: List<BleClient.Peer> = emptyList(),
@@ -200,6 +207,7 @@ data class UiState(
     val lastLocation: String? = null,
     val config: ConfigUi = ConfigUi(),
     val v2: V2Ui = V2Ui(),
+    val protocolMode: ProtocolMode = ProtocolMode.AUTO,
     val privateMessages: List<PrivateMessage> = emptyList(),
     val contacts: List<Contact> = emptyList(),
 )
@@ -246,6 +254,11 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.CHINA)
 
     init {
+        _state.value = _state.value.copy(
+            protocolMode = runCatching {
+                ProtocolMode.valueOf(TerminalIdentity.protocolMode(app))
+            }.getOrDefault(ProtocolMode.AUTO),
+        )
         viewModelScope.launch {
             ble.state.collect { s ->
                 _state.value = _state.value.copy(ble = s)
@@ -368,9 +381,19 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     private fun onConnected() {
         viewModelScope.launch {
             val cap = runCatching { ble.readCapabilityVersion() }.getOrNull()
-            if (cap == V2Spec.VERSION) {
+            val mode = _state.value.protocolMode
+            val useV2 = when (mode) {
+                ProtocolMode.AUTO -> cap == V2Spec.VERSION
+                ProtocolMode.V2 -> true
+                ProtocolMode.V1 -> false
+            }
+            if (useV2) {
                 ble.enterV2Mode()
-                addLog(LogLine.Level.INFO, "检测到 V2 固件，检查系统配对")
+                addLog(
+                    LogLine.Level.INFO,
+                    if (mode == ProtocolMode.V2 && cap != V2Spec.VERSION) "按手动选择进入 V2（能力版本未读到）"
+                    else "检测到 V2 固件，检查系统配对",
+                )
                 val bonded = runCatching { ble.ensureBonded() }.getOrDefault(false)
                 if (!bonded) {
                     addLog(
@@ -378,16 +401,19 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                         "配对未完成：请在手机上确认配对（核对 6 位数字），30 秒内短按板上 BOOT；随后重连或到「配置」页点「重新同步」",
                     )
                 }
-                startV2(bonded)
+                startV2(bonded, cap)
             } else {
                 ble.leaveV2Mode()
                 _state.value = _state.value.copy(v2 = V2Ui(active = false, capability = cap))
+                if (mode == ProtocolMode.V1 && cap == V2Spec.VERSION) {
+                    addLog(LogLine.Level.WARN, "手动强制 V1：这块板读到的能力版本是 0x02（V2），V1 帧大概率被拒")
+                }
                 refreshBoardConfig()
             }
         }
     }
 
-    private suspend fun startV2(bonded: Boolean) {
+    private suspend fun startV2(bonded: Boolean, detectedCapability: Int? = null) {
         val board = currentBoard ?: "板子"
         val cfgRaw = runCatching { ble.readConfig() }.getOrNull()
         val cfg = GroupConfig.decode(cfgRaw)
@@ -413,7 +439,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(
             v2 = V2Ui(
                 active = true,
-                capability = V2Spec.VERSION,
+                capability = detectedCapability ?: V2Spec.VERSION,
                 groupId = cfg?.groupId,
                 nodeId = cfg?.slot,
                 role = cfg?.role,
@@ -437,6 +463,14 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         )
         // 连上并绑定后自动把本机终端名（和队长的组名）发给同组；之前漏了这一步，导致私聊找不到联系人
         if (bound) publishAnnouncements()
+    }
+
+    /** 切换协议模式：自动 / 强制 V1 / 强制 V2；已连接时立刻按新模式重新识别。 */
+    fun setProtocolMode(mode: ProtocolMode) {
+        TerminalIdentity.saveProtocolMode(getApplication(), mode.name)
+        _state.value = _state.value.copy(protocolMode = mode)
+        addLog(LogLine.Level.INFO, "协议模式设为：${mode.label}")
+        if (_state.value.ble is BleClient.State.Connected) onConnected()
     }
 
     /** 手动重新同步：重新检查配对 → 读配置/设备号 → 绑定 → 重发公告 → 收件箱同步。 */

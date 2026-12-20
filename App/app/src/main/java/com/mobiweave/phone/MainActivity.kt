@@ -168,6 +168,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     onRenameTerminal = vm::updateTerminalName,
                     onRenameGroup = vm::updateGroupName,
                     onResync = vm::resyncV2,
+                    onSetProtocolMode = vm::setProtocolMode,
                 )
                 else -> SendScreen(
                     state = state,
