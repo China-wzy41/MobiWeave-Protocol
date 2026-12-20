@@ -2,7 +2,7 @@
 
 ## 2026-12-20 · Android 与 RV2.1 双板联调（REAL）
 
-[测试记录及验收表](analysis/2026-12-20-rv21-android-two-node.md) · [两路串口和手机截图](raw/2026-12-20-rv21-android-two-node/README.md)
+[测试记录及验收表](analysis/2026-12-20-rv21-android-two-node.md) · [两路串口、手机截图和两份脱敏 CSV](raw/2026-12-20-rv21-android-two-node/README.md)
 
 手动选择 V2 后，两部手机完成双向群聊、私聊、断线补收和断电恢复。两路串口可按同一消息键核对两部手机的保存回执。自动识别 V2 和实际定位待复测，本轮未做多终端或多跳验收。
 
