@@ -24,6 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,7 @@ fun ConfigScreen(
     }
 
     val connected = state.ble is com.mobiweave.phone.ble.BleClient.State.Connected
+    val clipboard = LocalClipboardManager.current
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState()),
@@ -157,12 +160,21 @@ fun ConfigScreen(
                 cfg.groupId?.let { g ->
                     Spacer(Modifier.height(8.dp))
                     Text("当前组号", style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        GroupConfig.hex(g),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AMBER,
-                    )
+                    Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            GroupConfig.hex(g),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AMBER,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        OutlinedButton(
+                            onClick = { clipboard.setText(AnnotatedString(GroupConfig.hex(g))) },
+                        ) { Text("复制") }
+                    }
                 }
             }
         }
