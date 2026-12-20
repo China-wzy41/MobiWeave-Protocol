@@ -435,6 +435,8 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             "V2 模式：$groupText；设备号 ${deviceId?.let { GroupConfig.hex(it) } ?: "未知"}；" +
                 "终端 ${TerminalIdentity.formatUuid(terminal)}；已绑定=$bound",
         )
+        // 连上并绑定后自动把本机终端名（和队长的组名）发给同组；之前漏了这一步，导致私聊找不到联系人
+        if (bound) publishAnnouncements()
     }
 
     /** 手动重新同步：重新检查配对 → 读配置/设备号 → 绑定 → 重发公告 → 收件箱同步。 */
