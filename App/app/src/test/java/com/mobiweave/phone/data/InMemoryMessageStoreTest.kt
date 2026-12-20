@@ -30,6 +30,7 @@ class InMemoryMessageStoreTest {
         payload = payload,
         boardName = board,
         receivedAt = at,
+        sourceKind = RecordSource.REAL,
     )
 
     @Test

@@ -12,7 +12,7 @@ object CsvExporter {
 
     const val HEADER =
         "received_at,board,source_id,boot_counter,sequence,sender_id,receiver_id," +
-            "destination_id,priority,payload_type,age_ms,lifetime_ms,hop_count,hop_limit,payload_hex"
+            "destination_id,priority,payload_type,age_ms,lifetime_ms,hop_count,hop_limit,payload_hex,source_kind"
 
     fun export(messages: List<StoredMessage>): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.CHINA)
@@ -34,6 +34,7 @@ object CsvExporter {
             sb.append(m.hopCount).append(',')
             sb.append(m.hopLimit).append(',')
             sb.append(m.payload.joinToString("") { "%02X".format(it) })
+            sb.append(',').append(m.sourceKind.name)
             sb.append('\n')
         }
         return sb.toString()
