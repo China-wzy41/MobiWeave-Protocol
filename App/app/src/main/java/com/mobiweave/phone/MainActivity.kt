@@ -70,6 +70,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        vm.pauseLocation()
+        super.onStop()
+    }
+
     private fun requestNeededPermissions() {
         val needed = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -78,10 +83,14 @@ class MainActivity : ComponentActivity() {
             }
             // 手机自己的坐标要用；Android 11 及以下扫描也要它
             add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
         }.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        if (needed.isNotEmpty()) permissionLauncher.launch(needed.toTypedArray())
+        if (Manifest.permission.ACCESS_FINE_LOCATION in needed &&
+            Manifest.permission.ACCESS_COARSE_LOCATION !in needed) {
+            permissionLauncher.launch((needed + Manifest.permission.ACCESS_COARSE_LOCATION).toTypedArray())
+        } else if (needed.isNotEmpty()) permissionLauncher.launch(needed.toTypedArray())
     }
 }
 
@@ -177,6 +186,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     onSendPosition = vm::sendPosition,
                     onSendRally = vm::sendRally,
                     onSendCurrent = vm::sendCurrentPosition,
+                    onLocateCurrent = vm::locateCurrentPosition,
                     onStartSharing = vm::startSharing,
                     onStopSharing = vm::stopSharing,
                 )
@@ -184,4 +194,3 @@ private fun AppRoot(vm: ReceiveViewModel) {
         }
     }
 }
-

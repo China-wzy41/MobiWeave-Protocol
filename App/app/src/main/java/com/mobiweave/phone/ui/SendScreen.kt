@@ -46,6 +46,7 @@ fun SendScreen(
     onSendPosition: (Int, Double, Double) -> Unit,
     onSendRally: (Int, Double, Double) -> Unit,
     onSendCurrent: (Int) -> Unit,
+    onLocateCurrent: () -> Unit,
     onStartSharing: (Int) -> Unit,
     onStopSharing: () -> Unit,
 ) {
@@ -166,7 +167,7 @@ fun SendScreen(
 
         Card {
             Column(Modifier.padding(12.dp)) {
-                Text("发送位置（payload_type = 2，8 字节）", fontWeight = FontWeight.Bold)
+                Text(if (v2) "发送位置（V2，带采样时间）" else "发送位置（V1）", fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -190,11 +191,27 @@ fun SendScreen(
                 val destOk = destOkUi
 
                 Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onLocateCurrent,
+                    enabled = !state.locating && !state.sharing,
+                ) { Text(if (state.locating) "正在定位…" else "仅获取本机位置（不发送）") }
+                Text(state.locationStatus, style = MaterialTheme.typography.bodySmall)
+                state.phoneLocation?.let { fix ->
+                    val sampled = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.CHINA)
+                        .format(java.util.Date(fix.sampledAtMs))
+                    val ageSeconds = ((android.os.SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos)
+                        .coerceAtLeast(0) / 1_000_000_000L)
+                    Text("上次成功定位：%.6f, %.6f".format(fix.latitude, fix.longitude))
+                    Text("系统采样 $sampled · 已过 ${ageSeconds}s · ${fix.provider}" +
+                        (fix.accuracyMeters?.let { " · 精度约 ${it.toInt()}m" } ?: " · 精度未知"),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(8.dp))
                 // 三个按钮挤一行会把「发送集合点」挤出屏幕，点了像没反应；分两行放
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { dest?.let { onSendCurrent(it) } },
-                        enabled = destOk,
+                        enabled = destOk && !state.locating && !state.sharing,
                     ) { Text("取当前位置并发送") }
 
                     Button(
@@ -228,21 +245,21 @@ fun SendScreen(
                     } else {
                         OutlinedButton(
                             onClick = { dest?.let { onStartSharing(it) } },
-                            enabled = destOkUi,
-                        ) { Text("持续共享位置（每 5 秒）") }
+                            enabled = destOkUi && !state.locating && state.ble is BleClient.State.Connected,
+                        ) { Text("持续共享位置（前台，每 5 秒）") }
                     }
                 }
 
                 if (state.lastLocation != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "上次发送坐标：${state.lastLocation}",
+                        "上次尝试发送坐标：${state.lastLocation}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Text(
-                    "室内或未授权时「取当前位置」会失败，用「发送此坐标」手动给。",
+                    "定位最多等待 20 秒；慢定位时发送间隔会延长。共享仅在前台运行，切到后台或断开节点即停止。手填坐标仍可用。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
