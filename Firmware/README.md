@@ -2,6 +2,10 @@
 
 A 主责，B 配合协议，D 配合电脑串口。
 
+## RV2.0 板端程序
+
+所有节点共用 [MobiWeaveV2 草图](nodes/MobiWeaveV2/MobiWeaveV2.ino)，通过 BLE 配组。A、B 板已能双向收发群聊消息。C 板复位后无法正常启动 RV2.0。见[测试记录](nodes/MobiWeaveV2/docs/Verification.md)、[烧录说明](nodes/MobiWeaveV2/README.md)、[手机联调卡](nodes/MobiWeaveV2/docs/Bringup.md)和[电脑端测试代码](tests/host-v2/)。
+
 ## 当前发布
 
 最新版本为 [RV2.0](releases/RV2.0/README.md)。用 Arduino IDE 打开 [MobiWeaveV2.ino](releases/RV2.0/MobiWeaveV2/MobiWeaveV2.ino)。所有板使用同一套程序，通过蓝牙配组。A、B 板双向群聊收发通过，C 板启动故障待排查。
