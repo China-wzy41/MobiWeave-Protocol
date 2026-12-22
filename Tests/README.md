@@ -1,5 +1,13 @@
 # 测试记录
 
+## 2026-12-20 · Android 与 RV2.1 双板联调（REAL）
+
+[测试记录及验收表](analysis/2026-12-20-rv21-android-two-node.md) · [两路串口、手机截图和两份脱敏 CSV](raw/2026-12-20-rv21-android-two-node/README.md)
+
+手动选择 V2 后，两部手机完成双向群聊、私聊、断线补收和断电恢复。两路串口可按同一消息键核对两部手机的保存回执。自动识别 V2 和实际定位待复测，本轮未做多终端或多跳验收。
+
+## 此前的测试记录
+
 整条坐标手机链路还没有整段验证。2026-11-28 有一次实验台短文字记录：手机—BLE—ESP—LoRa—LoRa—ESP—手机，范围以当天工程日志为准。ESP 与 LoRa 的实验台通信已经做过。实验台两节点无线通信另有记录，在 hsr 分支 `Yanis0118-patch-1`，不在 `main`：[2026-11-21 空口联调](https://github.com/China-wzy41/MobiWeave-Protocol/blob/ca128e3d88589a5ef82af96bcf9f2ea97a2768ec/Tests/hardware-bringup-2026-11-21.md)。其中只有裸透传 LoRa 为 PASS。原始日志仍待补入。协议帧、确认、重试、去重、转发和多跳没有验收。2026-11-18 在本仓库另有一次 4 帧 DATA/CRC 小样本，见下面的原始包；那天没有 ACK，批量无线统计仍然没有。已有记录和仍待执行的步骤：
 
 - [2026-11-17 工程日志](../docs/ProjectLog/A_wzy/2026-11-17-电脑-ESP32-S3-LoRa串口联调.md)
