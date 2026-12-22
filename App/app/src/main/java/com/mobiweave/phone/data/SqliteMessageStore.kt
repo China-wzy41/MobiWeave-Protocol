@@ -19,26 +19,7 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
-            """
-            CREATE TABLE messages (
-                source_id       INTEGER NOT NULL,
-                boot_counter    INTEGER NOT NULL,
-                sequence        INTEGER NOT NULL,
-                board_name      TEXT    NOT NULL DEFAULT '-',
-                sender_id       INTEGER NOT NULL,
-                receiver_id     INTEGER NOT NULL,
-                destination_id  INTEGER NOT NULL,
-                priority        INTEGER NOT NULL,
-                age_ms          INTEGER NOT NULL,
-                lifetime_ms     INTEGER NOT NULL,
-                hop_count       INTEGER NOT NULL,
-                hop_limit       INTEGER NOT NULL,
-                payload_type    INTEGER NOT NULL,
-                payload         BLOB    NOT NULL,
-                received_at     INTEGER NOT NULL,
-                PRIMARY KEY (source_id, boot_counter, sequence, board_name)
-            )
-            """.trimIndent(),
+            MessageStoreSchema.CREATE_MESSAGES,
         )
         db.execSQL("CREATE INDEX idx_messages_received ON messages(received_at)")
         db.execSQL("CREATE INDEX idx_messages_type ON messages(payload_type, received_at)")
@@ -54,7 +35,8 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                 status       INTEGER NOT NULL,
                 status_text  TEXT    NOT NULL,
                 board_name   TEXT    NOT NULL DEFAULT '-',
-                received_at  INTEGER NOT NULL
+                received_at  INTEGER NOT NULL,
+                source_kind  TEXT NOT NULL DEFAULT 'UNKNOWN'
             )
             """.trimIndent(),
         )
@@ -97,6 +79,7 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // V2 新增 inbox_cursor 表；已有库升级时补建。
         if (oldVersion < 2) createInboxCursor(db)
+        if (oldVersion < 3) MessageStoreSchema.UPGRADE_TO_3.forEach { db.execSQL(it) }
     }
 
     /** 往 messages 表写一行（可传入事务中的 db）。返回 true 表示新插入。 */
@@ -117,6 +100,7 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             put("payload_type", message.payloadType)
             put("payload", message.payload)
             put("received_at", message.receivedAt)
+            put("source_kind", message.sourceKind.name)
         }
         // CONFLICT_IGNORE：同 key 重复就跳过，正好实现去重
         return db.insertWithOnConflict(
@@ -175,6 +159,7 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             put("status_text", ack.statusText)
             put("board_name", ack.boardName ?: "-")
             put("received_at", ack.receivedAt)
+            put("source_kind", ack.sourceKind.name)
         }
         writableDatabase.insert("acks", null, values)
     }
@@ -215,6 +200,7 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                         payload = c.getBlob(c.getColumnIndexOrThrow("payload")),
                         boardName = c.getString(c.getColumnIndexOrThrow("board_name")).takeIf { it != "-" },
                         receivedAt = c.getLong(c.getColumnIndexOrThrow("received_at")),
+                        sourceKind = RecordSource.fromStorage(c.getString(c.getColumnIndexOrThrow("source_kind"))),
                     ),
                 )
             }
@@ -239,6 +225,7 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
                         status = c.getInt(c.getColumnIndexOrThrow("status")),
                         statusText = c.getString(c.getColumnIndexOrThrow("status_text")),
                         receivedAt = c.getLong(c.getColumnIndexOrThrow("received_at")),
+                        sourceKind = RecordSource.fromStorage(c.getString(c.getColumnIndexOrThrow("source_kind"))),
                         boardName = c.getString(c.getColumnIndexOrThrow("board_name")).takeIf { it != "-" },
                     ),
                 )
@@ -270,6 +257,6 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
 
     companion object {
         private const val DB_NAME = "mobiweave.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }

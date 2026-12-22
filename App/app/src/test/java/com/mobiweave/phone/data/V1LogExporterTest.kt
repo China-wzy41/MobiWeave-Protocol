@@ -32,6 +32,7 @@ class V1LogExporterTest {
         payload = byteArrayOf(0x80.toByte(), 0x61, 0x9D.toByte(), 0x12, 0x68, 0x6A, 0x67, 0x48),
         boardName = board,
         receivedAt = at,
+        sourceKind = RecordSource.REAL,
     )
 
     private fun ack(peer: Int = 3, seq: Long = 1, at: Long = 11_000) = StoredAck(
@@ -40,6 +41,7 @@ class V1LogExporterTest {
         status = 0,
         statusText = "ACCEPTED",
         receivedAt = at,
+        sourceKind = RecordSource.REAL,
         boardName = "MobiWeave-B",
     )
 

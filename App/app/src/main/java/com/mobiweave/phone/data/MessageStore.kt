@@ -8,7 +8,7 @@ import com.mobiweave.phone.protocol.MessageId
  * 字段全部来自协议 V1 的 DATA 帧头/帧体，不是自己编的：
  * `sender_id` / `receiver_id` 是本跳收发方，`source_id` / `boot_counter` / `sequence`
  * 是消息唯一编号三元组，后面几个是时效、跳数与载荷。
- * 只有 `receivedAt` 和 `boardName` 是手机侧补的。
+ * `receivedAt`、`boardName`、`sourceKind` 是手机侧补的。
  *
  * **载荷存原始字节，不解码**——位置要查的时候从 [payload] 解 8 字节，
  * 避免「坐标一列、原始帧一列」两份真相打架。
@@ -29,10 +29,12 @@ data class StoredMessage(
     val boardName: String?,
     /** 手机收到它的本地时间（毫秒）。 */
     val receivedAt: Long,
+    /** 必须由接收入口标记；未标记的记录不能推断为真实数据。 */
+    val sourceKind: RecordSource = RecordSource.UNKNOWN,
 ) {
-    /** 去重键：同一条消息可能被两块板各推一次，所以带上板名。 */
+    /** 去重键：按来源和板名隔离；测试消息不能占用真实消息的去重键。 */
     val key: String
-        get() = "${messageId.sourceId}/${messageId.bootCounter}/${messageId.sequence}@${boardName ?: "-"}"
+        get() = "${sourceKind.name}/${messageId.sourceId}/${messageId.bootCounter}/${messageId.sequence}@${boardName ?: "-"}"
 
     override fun equals(other: Any?): Boolean =
         other is StoredMessage && key == other.key && receivedAt == other.receivedAt
@@ -48,6 +50,7 @@ data class StoredAck(
     val statusText: String,
     val receivedAt: Long,
     val boardName: String?,
+    val sourceKind: RecordSource = RecordSource.UNKNOWN,
 )
 
 /** 一次「手机连上某块板」的会话，等价的就是 log-v1 里的 session 概念。 */

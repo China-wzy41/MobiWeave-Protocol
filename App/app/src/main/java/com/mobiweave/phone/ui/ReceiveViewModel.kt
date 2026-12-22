@@ -31,6 +31,7 @@ import com.mobiweave.phone.data.InboxCursor
 import com.mobiweave.phone.data.MessageStore
 import com.mobiweave.phone.data.SessionRecord
 import com.mobiweave.phone.data.SqliteMessageStore
+import com.mobiweave.phone.data.RecordSource
 import com.mobiweave.phone.data.StoredAck
 import com.mobiweave.phone.data.StoredMessage
 import com.mobiweave.phone.protocol.PositionPayload
@@ -295,7 +296,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             ble.incoming.collect { chunk ->
                 val batch = assembler.feed(chunk)
-                batch.frames.forEach(::handleFrame)
+                batch.frames.forEach { handleFrame(it, RecordSource.REAL) }
                 batch.errors.forEach { addProblem(it) }
                 _state.value = _state.value.copy(
                     framesBad = assembler.badFrameCount(),
@@ -674,6 +675,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         payload = f.payload,
         boardName = currentBoard,
         receivedAt = now,
+        sourceKind = RecordSource.REAL,
     )
 
     private fun handleV2Data(frame: V2Frame.Data) {
@@ -1260,17 +1262,17 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             ),
         )
         val bytes = MwFrameCodec.encode(frame)
-        val batch = assembler.feed(bytes)
-        batch.frames.forEach(::handleFrame)
+        val batch = MwFrameAssembler().feed(bytes)
+        batch.frames.forEach { handleFrame(it, RecordSource.SIM) }
         addLog(LogLine.Level.INFO, "注入一帧测试位置（${bytes.size} 字节）")
     }
 
     // ---------------- 内部 ----------------
 
-    private fun handleFrame(frame: MwFrame) {
+    private fun handleFrame(frame: MwFrame, sourceKind: RecordSource) {
         val now = System.currentTimeMillis()
         when (frame) {
-            is MwFrame.Data -> handleData(frame, now)
+            is MwFrame.Data -> handleData(frame, now, sourceKind)
             is MwFrame.Ack -> {
                 acks.add(AckRecord(frame.senderId, frame.messageId, frame.status, now))
                 runCatching {
@@ -1282,6 +1284,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                             statusText = frame.status.text,
                             receivedAt = now,
                             boardName = currentBoard,
+                            sourceKind = sourceKind,
                         ),
                     )
                 }
@@ -1305,7 +1308,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    private fun handleData(frame: MwFrame.Data, now: Long) {
+    private fun handleData(frame: MwFrame.Data, now: Long, sourceKind: RecordSource) {
         when (frame.payloadType) {
             MwSpec.PAYLOAD_POSITION -> {
                 val pos = frame.payloadAsPosition()
@@ -1328,7 +1331,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     viaSender = frame.senderId,
                     samples = (prev?.samples ?: 0) + 1,
                 )
-                persist(frame, now)
+                persist(frame, now, sourceKind)
                 addLog(
                     LogLine.Level.INFO,
                     "节点${frame.sourceId} 位置 %.6f, %.6f（age %d ms，%d 跳）".format(
@@ -1351,7 +1354,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     lifetimeMs = frame.lifetimeMs,
                     viaSender = frame.senderId,
                 )
-                persist(frame, now)
+                persist(frame, now, sourceKind)
                 addLog(
                     LogLine.Level.INFO,
                     "节点${frame.sourceId} 集合点 %.6f, %.6f".format(p.lat, p.lon),
@@ -1365,7 +1368,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 texts.add(TextMessage(frame.sourceId, frame.destinationId, frame.messageId, text, now, frame.hopCount))
                 if (texts.size > 50) texts.removeAt(0)
-                persist(frame, now)
+                persist(frame, now, sourceKind)
                 addLog(LogLine.Level.INFO, "节点${frame.sourceId} 文字：$text")
             }
             else -> {
@@ -1375,7 +1378,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 收到一条合法消息就写进本地库；写失败只记日志，不影响界面显示。 */
-    private fun persist(frame: MwFrame.Data, now: Long) {
+    private fun persist(frame: MwFrame.Data, now: Long, sourceKind: RecordSource) {
         runCatching {
             store.saveMessage(
                 StoredMessage(
@@ -1392,6 +1395,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     payload = frame.payload,
                     boardName = currentBoard,
                     receivedAt = now,
+                    sourceKind = sourceKind,
                 ),
             )
         }.onFailure { addLog(LogLine.Level.WARN, "写本地库失败：${it.message}") }
@@ -1414,9 +1418,14 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         val msgs = store.recentMessages(MAX_EXPORT)
         val acks = store.recentAcks(MAX_EXPORT)
         val runId = "app-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.CHINA).format(Date())
+        val unknown = msgs.count { it.sourceKind == RecordSource.UNKNOWN } +
+            acks.count { it.sourceKind == RecordSource.UNKNOWN }
+        if (unknown > 0) {
+            addLog(LogLine.Level.WARN, "本批 $unknown 条记录来源未知，已保留在本地库并跳过 JSONL；可导出 CSV 查看消息")
+        }
         val text = V1LogExporter.export(msgs, acks, runId, appVersion)
         if (text.isEmpty()) {
-            addLog(LogLine.Level.WARN, "本地库没有可导出的记录")
+            addLog(LogLine.Level.WARN, "没有来源明确的可导出记录；来源未知的旧记录仍保留在本地库")
             return@runCatching null
         }
         val dir = getApplication<Application>().getExternalFilesDir(null)
