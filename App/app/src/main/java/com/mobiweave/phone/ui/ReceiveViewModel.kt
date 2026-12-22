@@ -1,10 +1,6 @@
 package com.mobiweave.phone.ui
 
-import android.annotation.SuppressLint
 import android.app.Application
-import android.content.Context
-import android.location.Location
-import android.location.LocationManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mobiweave.phone.ble.BleClient
@@ -36,6 +32,11 @@ import com.mobiweave.phone.data.StoredMessage
 import com.mobiweave.phone.protocol.PositionPayload
 import com.mobiweave.phone.protocol.Submission
 import java.io.File
+import android.os.SystemClock
+import com.mobiweave.phone.location.PhoneLocation
+import com.mobiweave.phone.location.PhoneLocationClient
+import com.mobiweave.phone.location.LocationOutcome
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -205,6 +206,9 @@ data class UiState(
     val lastSend: SendAttempt? = null,
     val sharing: Boolean = false,
     val lastLocation: String? = null,
+    val phoneLocation: PhoneLocation? = null,
+    val locating: Boolean = false,
+    val locationStatus: String = "尚未获取本机位置",
     val config: ConfigUi = ConfigUi(),
     val v2: V2Ui = V2Ui(),
     val protocolMode: ProtocolMode = ProtocolMode.AUTO,
@@ -224,6 +228,8 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     private val store: MessageStore = SqliteMessageStore(app)
     private var currentBoard: String? = null
     private var sharingJob: Job? = null
+    private var locationJob: Job? = null
+    private val phoneLocationClient = PhoneLocationClient(app)
 
     // ---- V2 会话 ----
     private var v2GroupId: Long? = null
@@ -262,6 +268,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             ble.state.collect { s ->
                 _state.value = _state.value.copy(ble = s)
+                if (s !is BleClient.State.Connected) stopSharing()
                 when (s) {
                     is BleClient.State.Connecting -> addLog(LogLine.Level.INFO, "正在连接 ${s.address}")
                     is BleClient.State.Connected -> {
@@ -923,6 +930,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     fun connect(address: String) = ble.connect(address)
 
     fun disconnect() {
+        stopSharing()
         ble.disconnect()
         ble.leaveV2Mode()
         assembler.reset()
@@ -1198,46 +1206,98 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** 取一次本机位置并发送。没有新鲜定位就报错，让用户走手动坐标。 */
-    @SuppressLint("MissingPermission")
-    fun sendCurrentPosition(destination: Int) {
-        val loc = lastKnownLocation()
-        if (loc == null) {
-            record(SendAttempt("位置", "-", false, "没有定位：室内/未授权。请用「手动坐标」发送"))
-            return
-        }
-        // V2 用采样时刻（Location.time），V1 忽略这个参数
-        sendPosition(destination, loc.latitude, loc.longitude, loc.time)
+    /** 单独验证定位：无需 BLE，不发送消息。 */
+    fun locateCurrentPosition() = beginLocation(null)
+
+    fun sendCurrentPosition(destination: Int) = beginLocation(destination)
+
+    private fun beginLocation(destination: Int?) {
+        if (_state.value.locating || _state.value.sharing) return
+        locationJob = viewModelScope.launch { locateAndMaybeSend(destination) }
     }
 
-    /** 每隔 [intervalMs] 毫秒取一次当前位置并发送，直到 stopSharing()。 */
+    private suspend fun locateAndMaybeSend(destination: Int?, afterNanos: Long = 0): Long? {
+        _state.value = _state.value.copy(locating = true, locationStatus = "正在获取本机位置，最多等待 20 秒…")
+        try {
+            val (result, hint) = phoneLocationClient.current()
+            if (result !is LocationOutcome.Fix) {
+                val message = when (result) {
+                    null -> hint ?: "定位服务不可用"
+                    LocationOutcome.TimedOut -> "定位超时：20 秒内未取得新鲜位置，请检查定位开关或到开阔处重试"
+                    else -> "未取得新鲜位置，请检查定位设置或到开阔处重试" + (hint?.let { "；$it" } ?: "")
+                }
+                _state.value = _state.value.copy(locationStatus = message)
+                addLog(LogLine.Level.WARN, message)
+                return null
+            }
+            val fix = result.location
+            val description = "定位成功" + (hint?.let { "；$it" } ?: "")
+            _state.value = _state.value.copy(phoneLocation = fix, locationStatus = description)
+            if (destination != null) {
+                when {
+                    _state.value.ble !is BleClient.State.Connected -> {
+                        _state.value = _state.value.copy(locationStatus = "$description；未连接节点，未发送")
+                    }
+                    fix.elapsedRealtimeNanos <= afterNanos -> {
+                        _state.value = _state.value.copy(locationStatus = "$description；采样未更新，本轮未重复发送")
+                    }
+                    else -> {
+                        // 使用系统原始采样时间，不能把旧位置重新盖上当前时间。
+                        sendPosition(destination, fix.latitude, fix.longitude, fix.sampledAtMs)
+                        _state.value = _state.value.copy(locationStatus = "$description；发送结果见下方记录")
+                        return fix.elapsedRealtimeNanos
+                    }
+                }
+            }
+            return null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.value = _state.value.copy(locationStatus = "定位失败：${e.message ?: "系统服务异常"}")
+            return null
+        } finally {
+            _state.value = _state.value.copy(locating = false)
+        }
+    }
+
+    /** 前台共享，定位请求不重叠；慢定位时不会堆积多次发送。 */
     fun startSharing(destination: Int, intervalMs: Long = 5_000L) {
-        if (_state.value.sharing) return
+        if (_state.value.sharing || _state.value.locating) return
+        if (_state.value.ble !is BleClient.State.Connected) {
+            _state.value = _state.value.copy(locationStatus = "未连接节点；可先用「仅获取本机位置」验证定位")
+            return
+        }
         _state.value = _state.value.copy(sharing = true)
         sharingJob = viewModelScope.launch {
-            while (isActive) {
-                sendCurrentPosition(destination)
-                delay(intervalMs)
+            var lastSampleNanos = 0L
+            try {
+                while (isActive && _state.value.ble is BleClient.State.Connected) {
+                    val started = SystemClock.elapsedRealtime()
+                    lastSampleNanos = locateAndMaybeSend(destination, lastSampleNanos) ?: lastSampleNanos
+                    delay((intervalMs.coerceAtLeast(5_000L) - (SystemClock.elapsedRealtime() - started)).coerceAtLeast(1L))
+                }
+            } finally {
+                _state.value = _state.value.copy(sharing = false)
             }
         }
     }
 
     fun stopSharing() {
+        val wasSharing = _state.value.sharing
         sharingJob?.cancel()
         sharingJob = null
-        _state.value = _state.value.copy(sharing = false)
+        _state.value = _state.value.copy(sharing = false,
+            locationStatus = if (wasSharing) "已停止位置共享" else _state.value.locationStatus)
     }
 
-    private fun lastKnownLocation(): Location? {
-        val lm = getApplication<Application>().getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            ?: return null
-        val candidates = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .mapNotNull { provider ->
-                runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
-            }
-        val best = candidates.maxByOrNull { it.time } ?: return null
-        // 超过 5 分钟算过期，别把陈旧坐标当成当前位置
-        return best.takeIf { System.currentTimeMillis() - it.time < 300_000L }
+    /** 此版仅支持前台共享；退出前台时取消取位和待发送操作。 */
+    fun pauseLocation() {
+        val wasLocating = _state.value.locating
+        stopSharing()
+        locationJob?.cancel()
+        locationJob = null
+        _state.value = _state.value.copy(locating = false,
+            locationStatus = if (wasLocating) "定位已取消；共享仅在应用前台运行" else _state.value.locationStatus)
     }
 
     /** 造一条协议合法的 DATA 帧（位置）喂给解析器，用来在没有板子时验界面。 */
