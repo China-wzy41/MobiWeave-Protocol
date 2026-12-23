@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,10 +50,10 @@ fun SendScreen(
     onStartSharing: (Int) -> Unit,
     onStopSharing: () -> Unit,
 ) {
-    var destText by remember { mutableStateOf("3") }
-    var body by remember { mutableStateOf("A1 你好") }
-    var latText by remember { mutableStateOf("31.2304") }
-    var lonText by remember { mutableStateOf("121.4737") }
+    var destText by rememberSaveable { mutableStateOf("3") }
+    var body by rememberSaveable { mutableStateOf("A1 你好") }
+    var latText by rememberSaveable { mutableStateOf("31.2304") }
+    var lonText by rememberSaveable { mutableStateOf("121.4737") }
 
     // 连上哪块板，默认就发给对面那块：A→3、B→1。
     // 之前固定写 3，连在 B 上时等于「发给 B 自己」，节点会按 NoRoute 拒掉。

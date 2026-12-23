@@ -71,6 +71,7 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         )
 
         createInboxCursor(db)
+        createPrivateMessages(db)
     }
 
     /** V2 收件箱游标表：(组号, 设备号, 终端号) 唯一。 */
@@ -89,6 +90,26 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         )
     }
 
+    /** V2 私聊表：和 messages 分开，收发方是手机终端号而不是节点号。 */
+    private fun createPrivateMessages(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS private_messages (
+                dedupe_key     TEXT    PRIMARY KEY,
+                source_id      INTEGER NOT NULL,
+                boot_counter   INTEGER NOT NULL,
+                sequence       INTEGER NOT NULL,
+                from_terminal  TEXT    NOT NULL,
+                to_terminal    TEXT    NOT NULL,
+                text           TEXT    NOT NULL,
+                received_at    INTEGER NOT NULL,
+                from_me        INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_private_received ON private_messages(received_at)")
+    }
+
     /** SQLiteOpenHelper 和 MessageStore 都声明了 close，必须显式收敛到一处。 */
     override fun close() {
         super<SQLiteOpenHelper>.close()
@@ -97,6 +118,8 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // V2 新增 inbox_cursor 表；已有库升级时补建。
         if (oldVersion < 2) createInboxCursor(db)
+        // V3 新增 private_messages 表。
+        if (oldVersion < 3) createPrivateMessages(db)
     }
 
     /** 往 messages 表写一行（可传入事务中的 db）。返回 true 表示新插入。 */
@@ -177,6 +200,50 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
             put("received_at", ack.receivedAt)
         }
         writableDatabase.insert("acks", null, values)
+    }
+
+    override fun savePrivateMessage(message: StoredPrivateMessage): Boolean {
+        val values = ContentValues().apply {
+            put("dedupe_key", message.key)
+            put("source_id", message.messageId.sourceId)
+            put("boot_counter", message.messageId.bootCounter)
+            put("sequence", message.messageId.sequence)
+            put("from_terminal", message.fromTerminal)
+            put("to_terminal", message.toTerminal)
+            put("text", message.text)
+            put("received_at", message.receivedAt)
+            put("from_me", if (message.fromMe) 1 else 0)
+        }
+        return writableDatabase.insertWithOnConflict(
+            "private_messages", null, values, SQLiteDatabase.CONFLICT_IGNORE,
+        ) != -1L
+    }
+
+    override fun recentPrivateMessages(limit: Int): List<StoredPrivateMessage> {
+        val out = ArrayList<StoredPrivateMessage>()
+        readableDatabase.query(
+            "private_messages", null, null, null, null, null,
+            "received_at DESC", limit.toString(),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    StoredPrivateMessage(
+                        key = c.getString(c.getColumnIndexOrThrow("dedupe_key")),
+                        messageId = MessageId(
+                            c.getInt(c.getColumnIndexOrThrow("source_id")),
+                            c.getLong(c.getColumnIndexOrThrow("boot_counter")),
+                            c.getLong(c.getColumnIndexOrThrow("sequence")),
+                        ),
+                        fromTerminal = c.getString(c.getColumnIndexOrThrow("from_terminal")),
+                        toTerminal = c.getString(c.getColumnIndexOrThrow("to_terminal")),
+                        text = c.getString(c.getColumnIndexOrThrow("text")),
+                        receivedAt = c.getLong(c.getColumnIndexOrThrow("received_at")),
+                        fromMe = c.getInt(c.getColumnIndexOrThrow("from_me")) != 0,
+                    ),
+                )
+            }
+        }
+        return out
     }
 
     override fun beginSession(session: SessionRecord): Long {
@@ -270,6 +337,6 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
 
     companion object {
         private const val DB_NAME = "mobiweave.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }

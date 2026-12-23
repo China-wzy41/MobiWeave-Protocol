@@ -126,4 +126,25 @@ class InMemoryMessageStoreTest {
         assertEquals(5L, store.loadInboxCursor(1L, 2L, "bb")?.seq)
         assertEquals(null, store.loadInboxCursor(1L, 2L, "cc"))
     }
+
+    @Test
+    fun `私聊按时间倒序取回且重复 key 只存一条`() {
+        val store = InMemoryMessageStore()
+        val p1 = StoredPrivateMessage(
+            key = "in:1-7-1", messageId = MessageId(1, 7, 1),
+            fromTerminal = "aa", toTerminal = "bb", text = "你好",
+            receivedAt = 1_000L, fromMe = false,
+        )
+        val p2 = StoredPrivateMessage(
+            key = "out:1-7-2", messageId = MessageId(1, 7, 2),
+            fromTerminal = "bb", toTerminal = "aa", text = "收到",
+            receivedAt = 3_000L, fromMe = true,
+        )
+        assertTrue(store.savePrivateMessage(p1))
+        assertFalse(store.savePrivateMessage(p1))
+        assertTrue(store.savePrivateMessage(p2))
+        val recent = store.recentPrivateMessages(10)
+        assertEquals(listOf("收到", "你好"), recent.map { it.text })
+        assertEquals(listOf(true, false), recent.map { it.fromMe })
+    }
 }

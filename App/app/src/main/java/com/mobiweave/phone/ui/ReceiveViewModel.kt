@@ -2,11 +2,18 @@ package com.mobiweave.phone.ui
 
 import android.annotation.SuppressLint
 import android.app.Application
+import android.location.LocationListener
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.Manifest
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.core.content.ContextCompat
 import com.mobiweave.phone.ble.BleClient
 import com.mobiweave.phone.ble.ConfigWriteResult
 import com.mobiweave.phone.ble.V2Ble
@@ -33,6 +40,7 @@ import com.mobiweave.phone.data.SessionRecord
 import com.mobiweave.phone.data.SqliteMessageStore
 import com.mobiweave.phone.data.StoredAck
 import com.mobiweave.phone.data.StoredMessage
+import com.mobiweave.phone.data.StoredPrivateMessage
 import com.mobiweave.phone.protocol.PositionPayload
 import com.mobiweave.phone.protocol.Submission
 import java.io.File
@@ -42,6 +50,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -361,14 +372,34 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                         TextMessage(m.messageId.sourceId, m.destinationId, m.messageId, text, m.receivedAt, m.hopCount),
                     )
                 }
-            if (stored.isNotEmpty()) {
+            // 私聊：单独一张表；messages 表里没有终端号，也没有「我发出的」那部分
+            store.recentPrivateMessages(200).sortedBy { it.receivedAt }.forEach { p ->
+                if (privMessages.size >= 200) return@forEach
+                privMessages.add(
+                    PrivateMessage(
+                        messageId = p.messageId,
+                        fromTerminal = p.fromTerminal,
+                        toTerminal = p.toTerminal,
+                        text = p.text,
+                        receivedAt = p.receivedAt,
+                        fromMe = p.fromMe,
+                    ),
+                )
+                val other = if (p.fromMe) p.toTerminal else p.fromTerminal
+                if (other.isNotEmpty() && !contacts.containsKey(other)) {
+                    contacts[other] = Contact(other, null, null, 0)
+                }
+            }
+            if (stored.isNotEmpty() || privMessages.isNotEmpty()) {
                 addLog(
                     LogLine.Level.INFO,
-                    "从本地库恢复 ${positions.size} 个节点位置、${texts.size} 条文字",
+                    "从本地库恢复 ${positions.size} 个节点位置、${texts.size} 条文字、${privMessages.size} 条私聊",
                 )
                 _state.value = _state.value.copy(
                     positions = positions.values.sortedBy { it.sourceId },
                     texts = texts.toList(),
+                    privateMessages = privMessages.toList(),
+                    contacts = contacts.values.toList(),
                 )
             }
         }.onFailure { addLog(LogLine.Level.WARN, "读本地库失败：${it.message}") }
@@ -407,6 +438,8 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(v2 = V2Ui(active = false, capability = cap))
                 if (mode == ProtocolMode.V1 && cap == V2Spec.VERSION) {
                     addLog(LogLine.Level.WARN, "手动强制 V1：这块板读到的能力版本是 0x02（V2），V1 帧大概率被拒")
+                } else if (mode == ProtocolMode.AUTO && cap == null) {
+                    addLog(LogLine.Level.WARN, "未读到能力版本（A127…0006）：按 V1 模式处理；看上面是否有 GATT 忙/读失败/没有该特征的提示")
                 }
                 refreshBoardConfig()
             }
@@ -768,17 +801,32 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     addLog(LogLine.Level.WARN, "私聊不是发给本机终端的，已忽略")
                     return
                 }
-                privMessages.add(
-                    PrivateMessage(
-                        messageId = frame.messageId,
-                        fromTerminal = terminalHex,
-                        toTerminal = TerminalIdentity.bytesToHex(p.destinationTerminalId),
-                        text = p.text,
-                        receivedAt = now,
-                        fromMe = false,
-                    ),
-                )
-                if (privMessages.size > 200) privMessages.removeAt(0)
+                if (privMessages.none { !it.fromMe && it.messageId == frame.messageId }) {
+                    privMessages.add(
+                        PrivateMessage(
+                            messageId = frame.messageId,
+                            fromTerminal = terminalHex,
+                            toTerminal = TerminalIdentity.bytesToHex(p.destinationTerminalId),
+                            text = p.text,
+                            receivedAt = now,
+                            fromMe = false,
+                        ),
+                    )
+                    if (privMessages.size > 200) privMessages.removeAt(0)
+                }
+                runCatching {
+                    store.savePrivateMessage(
+                        StoredPrivateMessage(
+                            key = "in:${frame.messageId}",
+                            messageId = frame.messageId,
+                            fromTerminal = terminalHex,
+                            toTerminal = TerminalIdentity.bytesToHex(p.destinationTerminalId),
+                            text = p.text,
+                            receivedAt = now,
+                            fromMe = false,
+                        ),
+                    )
+                }.onFailure { addLog(LogLine.Level.WARN, "私聊写本地库失败：${it.message}") }
                 val known = contacts[terminalHex]
                 contacts[terminalHex] = if (known != null) {
                     known.copy(nodeId = frame.sourceId)
@@ -825,17 +873,32 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             if (pending != null) {
                 val mid = r.key?.let { MessageId(it.sourceId, it.bootCounter, it.sequence) }
                     ?: MessageId(v2NodeId ?: 0, 0, 0)
+                val at = System.currentTimeMillis()
+                val fromHex = TerminalIdentity.bytesToHex(v2TerminalId)
                 privMessages.add(
                     PrivateMessage(
                         messageId = mid,
-                        fromTerminal = TerminalIdentity.bytesToHex(v2TerminalId),
+                        fromTerminal = fromHex,
                         toTerminal = pending.first,
                         text = pending.second,
-                        receivedAt = System.currentTimeMillis(),
+                        receivedAt = at,
                         fromMe = true,
                     ),
                 )
                 if (privMessages.size > 200) privMessages.removeAt(0)
+                runCatching {
+                    store.savePrivateMessage(
+                        StoredPrivateMessage(
+                            key = "out:$mid:${pending.first}:$at:${pending.second.hashCode()}",
+                            messageId = mid,
+                            fromTerminal = fromHex,
+                            toTerminal = pending.first,
+                            text = pending.second,
+                            receivedAt = at,
+                            fromMe = true,
+                        ),
+                    )
+                }.onFailure { addLog(LogLine.Level.WARN, "私聊写本地库失败：${it.message}") }
                 _state.value = _state.value.copy(privateMessages = privMessages.toList())
             }
         }
@@ -1201,9 +1264,14 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     /** 取一次本机位置并发送。没有新鲜定位就报错，让用户走手动坐标。 */
     @SuppressLint("MissingPermission")
     fun sendCurrentPosition(destination: Int) {
-        val loc = lastKnownLocation()
+        viewModelScope.launch { sendCurrentPositionNow(destination) }
+    }
+
+    /** 先主动要一次新鲜定位；拿不到再退回 5 分钟内的 last known。 */
+    private suspend fun sendCurrentPositionNow(destination: Int) {
+        val loc = fetchCurrentLocation()
         if (loc == null) {
-            record(SendAttempt("位置", "-", false, "没有定位：室内/未授权。请用「手动坐标」发送"))
+            record(SendAttempt("位置", "-", false, "没有定位：定位服务未开 / 未授权 / 室内无信号。请用「发送此坐标」手动给"))
             return
         }
         // V2 用采样时刻（Location.time），V1 忽略这个参数
@@ -1216,7 +1284,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(sharing = true)
         sharingJob = viewModelScope.launch {
             while (isActive) {
-                sendCurrentPosition(destination)
+                sendCurrentPositionNow(destination)
                 delay(intervalMs)
             }
         }
@@ -1228,10 +1296,92 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(sharing = false)
     }
 
+    private fun locationPermissionGranted(): Boolean {
+        val app = getApplication<Application>()
+        val fine = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    private val providerCandidates: List<String>
+        get() = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+        }
+
+    /**
+     * 主动拿一次当前位置：优先 FUSED，其次 GPS / NETWORK，逐个带超时；
+     * 全都失败再退回 [lastKnownLocation]（5 分钟内）。
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun fetchCurrentLocation(totalTimeoutMs: Long = 8_000L): Location? {
+        val app = getApplication<Application>()
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        if (!locationPermissionGranted()) return null
+        val enabled = providerCandidates.filter { p ->
+            runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)
+        }
+        if (enabled.isEmpty()) return lastKnownLocation()
+        val deadline = System.currentTimeMillis() + totalTimeoutMs
+        for (provider in enabled) {
+            val remain = deadline - System.currentTimeMillis()
+            if (remain <= 50) break
+            val loc = requestCurrentLocation(lm, provider, remain)
+            if (loc != null) return loc
+        }
+        return lastKnownLocation()
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun requestCurrentLocation(
+        lm: LocationManager,
+        provider: String,
+        timeoutMs: Long,
+    ): Location? = withTimeoutOrNull(timeoutMs) {
+        suspendCancellableCoroutine<Location?> { cont ->
+            val cancel = CancellationSignal()
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    if (cont.isActive) cont.resume(location)
+                }
+
+                @Deprecated("Android 10 及以下")
+                override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+
+                @Deprecated("Android 10 及以下")
+                override fun onProviderEnabled(provider: String) {}
+
+                @Deprecated("Android 10 及以下")
+                override fun onProviderDisabled(provider: String) {}
+            }
+            cont.invokeOnCancellation {
+                cancel.cancel()
+                runCatching { lm.removeUpdates(listener) }
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    lm.getCurrentLocation(provider, cancel, ContextCompat.getMainExecutor(getApplication())) { loc ->
+                        if (cont.isActive) cont.resume(loc)
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                }
+            } catch (e: SecurityException) {
+                if (cont.isActive) cont.resume(null)
+            } catch (e: IllegalArgumentException) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
+
     private fun lastKnownLocation(): Location? {
         val lm = getApplication<Application>().getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             ?: return null
-        val candidates = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        val candidates = providerCandidates
             .mapNotNull { provider ->
                 runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
             }

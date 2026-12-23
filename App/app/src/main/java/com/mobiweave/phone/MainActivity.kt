@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
@@ -90,13 +91,16 @@ class MainActivity : ComponentActivity() {
 private fun AppRoot(vm: ReceiveViewModel) {
     var tab by remember { mutableIntStateOf(0) }
     val state by vm.state.collectAsState()
+    // 切 Tab 时保留每个页面的输入和滚动位置：没这层的话 when(tab) 一切走，
+    // 页面里的 remember/rememberSaveable 就一起被扔了，回到页面等于重新打开。
+    val tabStateHolder = rememberSaveableStateHolder()
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        Text("MobiWeave 手机端", fontWeight = FontWeight.Bold)
+                        Text("MobiWeave 手机端 v${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold)
                         val conn = state.ble
                         Text(
                             when (conn) {
@@ -125,6 +129,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
                 Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("配置") })
                 Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("私聊") })
             }
+            tabStateHolder.SaveableStateProvider(tab.toString()) {
             when (tab) {
                 0 -> ReceiveScreen(
                     state = state,
@@ -181,7 +186,7 @@ private fun AppRoot(vm: ReceiveViewModel) {
                     onStopSharing = vm::stopSharing,
                 )
             }
+            }
         }
     }
 }
-

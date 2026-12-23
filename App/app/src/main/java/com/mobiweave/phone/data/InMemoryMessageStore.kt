@@ -10,6 +10,7 @@ class InMemoryMessageStore(private val clock: () -> Long = System::currentTimeMi
     private val ackList = ArrayList<StoredAck>()
     private var sessionSeq = 0L
     private val cursors = LinkedHashMap<String, InboxCursor>()
+    private val privMessages = LinkedHashMap<String, StoredPrivateMessage>()
 
     private fun cursorKey(c: InboxCursor): String = "${c.groupId}/${c.deviceId}/${c.terminalHex}"
 
@@ -33,6 +34,15 @@ class InMemoryMessageStore(private val clock: () -> Long = System::currentTimeMi
     override fun saveAck(ack: StoredAck) {
         ackList.add(ack)
     }
+
+    override fun savePrivateMessage(message: StoredPrivateMessage): Boolean {
+        if (privMessages.containsKey(message.key)) return false
+        privMessages[message.key] = message
+        return true
+    }
+
+    override fun recentPrivateMessages(limit: Int): List<StoredPrivateMessage> =
+        privMessages.values.sortedByDescending { it.receivedAt }.take(limit)
 
     override fun beginSession(session: SessionRecord): Long {
         sessionSeq += 1

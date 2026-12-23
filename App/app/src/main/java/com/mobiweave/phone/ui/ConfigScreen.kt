@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,10 +53,10 @@ fun ConfigScreen(
     onSetProtocolMode: (ProtocolMode) -> Unit,
 ) {
     val cfg = state.config
-    var slot by remember { mutableStateOf(GroupConfig.SLOT_A) }
-    var role by remember { mutableStateOf(GroupConfig.ROLE_MEMBER) }
-    var terminalName by remember { mutableStateOf("") }
-    var groupName by remember { mutableStateOf("") }
+    var slot by rememberSaveable { mutableStateOf(GroupConfig.SLOT_A) }
+    var role by rememberSaveable { mutableStateOf(GroupConfig.ROLE_MEMBER) }
+    var terminalName by rememberSaveable { mutableStateOf("") }
+    var groupName by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(state.v2.myTerminalName) {
         if (state.v2.myTerminalName.isNotEmpty()) terminalName = state.v2.myTerminalName
