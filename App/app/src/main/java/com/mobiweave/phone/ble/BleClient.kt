@@ -2,6 +2,7 @@ package com.mobiweave.phone.ble
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -141,6 +142,8 @@ class BleClient(private val context: Context) {
     private var destChar: BluetoothGattCharacteristic? = null
     private var configChar: BluetoothGattCharacteristic? = null
     private var pendingRead: kotlinx.coroutines.CancellableContinuation<ByteArray?>? = null
+    /** 订阅通知（CCCD 写）完成后才发 State.Connected，避免能力特征读被 GATT 忙拒绝。 */
+    private var pendingConnected: State.Connected? = null
     private val writeAcks = kotlinx.coroutines.flow.MutableSharedFlow<Boolean>(extraBufferCapacity = 8)
     private var scanning = false
     private var mtu = 23
@@ -244,6 +247,7 @@ class BleClient(private val context: Context) {
 
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
+                pendingConnected = null
                 _state.value = State.Failed("连接失败，状态码 $status")
                 g.close()
                 gatt = null
@@ -252,6 +256,7 @@ class BleClient(private val context: Context) {
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> g.requestMtu(REQUESTED_MTU)
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    pendingConnected = null
                     g.close()
                     gatt = null
                     _state.value = State.Idle
@@ -286,9 +291,23 @@ class BleClient(private val context: Context) {
                 return
             }
             if (rxChar == null) warn("没有 RX 特征，只能收不能发")
-            enableNotify(g, tx)
+            if (capChar == null) warn("这台设备没发现能力特征 A127…0006（旧固件，或手机缓存的 GATT 服务表过期）")
             val deviceName = runCatching { g.device.name }.getOrNull() ?: knownNames[g.device.address]
-            _state.value = State.Connected(g.device.address, mtu, deviceName)
+            val connected = State.Connected(g.device.address, mtu, deviceName)
+            if (enableNotify(g, tx)) {
+                // GATT 同一时刻只允许一个操作在飞：等 onDescriptorWrite 回来再报连接完成，
+                // 否则 ViewModel 立刻读能力特征会被 reject（readCharacteristic 返回 false）。
+                pendingConnected = connected
+                retryHandler.postDelayed({
+                    pendingConnected?.let {
+                        pendingConnected = null
+                        warn("等待通知订阅回调超时，继续连接")
+                        _state.value = it
+                    }
+                }, 800)
+            } else {
+                _state.value = connected
+            }
         }
 
         override fun onCharacteristicChanged(
@@ -309,12 +328,31 @@ class BleClient(private val context: Context) {
             onNotify(value)
         }
 
+        @Deprecated("Android 12 及以下走这个重载")
+        override fun onCharacteristicRead(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int,
+        ) {
+            @Suppress("DEPRECATION")
+            val value = characteristic.value
+            if (value == null) {
+                pendingRead?.resumeWith(Result.success(null))
+                pendingRead = null
+                return
+            }
+            onCharacteristicRead(g, characteristic, value, status)
+        }
+
         override fun onCharacteristicRead(
             g: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
             status: Int,
         ) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                warn("读取特征失败，状态码 $status")
+            }
             val result: ByteArray? = if (status == BluetoothGatt.GATT_SUCCESS) value else null
             pendingRead?.resumeWith(Result.success(result))
             pendingRead = null
@@ -327,21 +365,39 @@ class BleClient(private val context: Context) {
         ) {
             onWriteCallback(status)
         }
+
+        override fun onDescriptorWrite(
+            g: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int,
+        ) {
+            val connected = pendingConnected ?: return
+            pendingConnected = null
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                warn("订阅通知失败，状态码 $status")
+            }
+            _state.value = connected
+        }
     }
 
-    private fun enableNotify(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+    private fun enableNotify(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic): Boolean {
         g.setCharacteristicNotification(characteristic, true)
         val descriptor = characteristic.getDescriptor(CCCD_UUID) ?: run {
             warn("没有 CCCD，订阅可能不稳")
-            return
+            return false
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            g.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            val rc = g.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            if (rc != BluetoothStatusCodes.SUCCESS) {
+                warn("订阅通知发起失败，状态码 $rc")
+                return false
+            }
+            return true
         } else {
             @Suppress("DEPRECATION")
             descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
             @Suppress("DEPRECATION")
-            g.writeDescriptor(descriptor)
+            return g.writeDescriptor(descriptor)
         }
     }
 
@@ -524,8 +580,14 @@ class BleClient(private val context: Context) {
     suspend fun readCapabilityVersion(): Int? {
         val characteristic = capChar ?: return null
         val g = gatt ?: return null
-        val bytes = readCharacteristic(g, characteristic) ?: return null
-        return if (bytes.isNotEmpty()) bytes[0].toInt() and 0xFF else null
+        repeat(3) { attempt ->
+            val bytes = readCharacteristic(g, characteristic)
+            if (bytes != null) {
+                return if (bytes.isNotEmpty()) bytes[0].toInt() and 0xFF else null
+            }
+            if (attempt < 2) delay(120)
+        }
+        return null
     }
 
     /** 读出厂设备号（8 字节小端，特征 A127…0003）。 */
@@ -591,6 +653,7 @@ class BleClient(private val context: Context) {
             }
             if (!issued) {
                 pendingRead = null
+                warn("GATT 正在忙，读取被拒，稍后重试")
                 cont.resumeWith(Result.success(null))
             }
         }

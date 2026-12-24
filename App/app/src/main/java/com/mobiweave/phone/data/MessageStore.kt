@@ -70,6 +70,23 @@ data class InboxCursor(
 )
 
 /**
+ * V2 手机私聊（payload_type=6）的本地副本。
+ *
+ * 和 `messages` 表分开存：私聊的收发方是**手机终端号**，不是节点号；而且「我发出的」
+ * 只在 SUBMIT_RESULT 后才知道，`messages` 表里根本没有。key 用于去重：
+ * 收到的用消息编号，我发出的用 终端对 + 时间。
+ */
+data class StoredPrivateMessage(
+    val key: String,
+    val messageId: MessageId,
+    val fromTerminal: String,
+    val toTerminal: String,
+    val text: String,
+    val receivedAt: Long,
+    val fromMe: Boolean,
+)
+
+/**
  * 本地存储的口子。真正的实现是 SQLite；单测用内存实现。
  * 逻辑（去重、裁剪、导出）都写在这里能被 JVM 单测覆盖，不依赖 Android。
  */
@@ -99,6 +116,12 @@ interface MessageStore {
      * 返回 true 表示消息是新插入的（同键重复仍会推进游标）。
      */
     fun saveInboxItem(message: StoredMessage, cursor: InboxCursor): Boolean
+
+    /** 保存一条 V2 私聊（含本机发出的）；同 key 重复返回 false。 */
+    fun savePrivateMessage(message: StoredPrivateMessage): Boolean
+
+    /** 按收到时间倒序取最近若干条私聊。 */
+    fun recentPrivateMessages(limit: Int): List<StoredPrivateMessage>
 
     fun close() {}
 }

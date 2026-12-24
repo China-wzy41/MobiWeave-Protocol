@@ -1,5 +1,7 @@
 package com.mobiweave.phone.ui
 
+import com.mobiweave.phone.protocol.GroupConfig
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,10 +52,10 @@ fun SendScreen(
     onStartSharing: (Int) -> Unit,
     onStopSharing: () -> Unit,
 ) {
-    var destText by remember { mutableStateOf("3") }
-    var body by remember { mutableStateOf("A1 你好") }
-    var latText by remember { mutableStateOf("31.2304") }
-    var lonText by remember { mutableStateOf("121.4737") }
+    var destText by rememberSaveable { mutableStateOf("3") }
+    var body by rememberSaveable { mutableStateOf("A1 你好") }
+    var latText by rememberSaveable { mutableStateOf("31.2304") }
+    var lonText by rememberSaveable { mutableStateOf("121.4737") }
 
     // 连上哪块板，默认就发给对面那块：A→3、B→1。
     // 之前固定写 3，连在 B 上时等于「发给 B 自己」，节点会按 NoRoute 拒掉。
@@ -203,23 +206,16 @@ fun SendScreen(
                     ) { Text("发送此坐标") }
                 }
 
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val board = state.config.boardConfig
+                val canSendRally = if (v2) NodeSetup.canPublish(state.v2.role ?: 0, board, board, state.v2)
+                    else board?.role != GroupConfig.ROLE_MEMBER
+                if (canSendRally) {
+                    Spacer(Modifier.height(8.dp))
                     Button(
-                        onClick = { dest?.let { d -> lat?.let { la -> lon?.let { lo -> onSendRally(d, la, lo) } } } },
-                        enabled = destOk && coordsOk,
-                    ) { Text("发送集合点") }
+                        onClick = { onSendRally(if (v2) 65535 else dest ?: return@Button, lat ?: return@Button, lon ?: return@Button) },
+                        enabled = (v2 || destOk) && coordsOk,
+                    ) { Text(if (v2) "向全组发布集合点" else "发送集合点") }
                 }
-
-                Text(
-                    if (v2) {
-                        "V2：集合点只有队长（节点 1）能发，发往全组（65535），并带发布时间。"
-                    } else {
-                        "固件暂未支持 payload_type=3，现在发会被节点拒绝（界面会显示原因）；等固件更新后可用。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
 
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

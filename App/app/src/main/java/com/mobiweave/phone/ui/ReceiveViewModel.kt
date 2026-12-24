@@ -2,11 +2,18 @@ package com.mobiweave.phone.ui
 
 import android.annotation.SuppressLint
 import android.app.Application
+import android.location.LocationListener
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.Manifest
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.core.content.ContextCompat
 import com.mobiweave.phone.ble.BleClient
 import com.mobiweave.phone.ble.ConfigWriteResult
 import com.mobiweave.phone.ble.V2Ble
@@ -33,6 +40,7 @@ import com.mobiweave.phone.data.SessionRecord
 import com.mobiweave.phone.data.SqliteMessageStore
 import com.mobiweave.phone.data.StoredAck
 import com.mobiweave.phone.data.StoredMessage
+import com.mobiweave.phone.data.StoredPrivateMessage
 import com.mobiweave.phone.protocol.PositionPayload
 import com.mobiweave.phone.protocol.Submission
 import java.io.File
@@ -42,6 +50,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -129,7 +140,8 @@ data class SendAttempt(
 
 /** 组网配置界面的状态。 */
 data class ConfigUi(
-    /** 本地待写入的组号；null 表示还没建组。 */
+    val boardConfig: GroupConfig? = null,
+    val readable: Boolean = false,
     val groupId: Long? = null,
     /** 板上当前配置的展示文字。 */
     val boardText: String = "未连接",
@@ -261,11 +273,13 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         )
         viewModelScope.launch {
             ble.state.collect { s ->
-                _state.value = _state.value.copy(ble = s)
+                _state.value = if (s is BleClient.State.Connected) _state.value.copy(ble = s)
+                else _state.value.copy(ble = s, config = ConfigUi(), v2 = V2Ui())
                 when (s) {
                     is BleClient.State.Connecting -> addLog(LogLine.Level.INFO, "正在连接 ${s.address}")
                     is BleClient.State.Connected -> {
-                        currentBoard = s.name
+                        currentBoard = s.name ?: s.address
+                        _state.value = _state.value.copy(config = ConfigUi(boardText = "正在读取节点…"), v2 = V2Ui())
                         addLog(LogLine.Level.INFO, "已连接 ${s.name ?: s.address}，MTU=${s.mtu}")
                         store.beginSession(SessionRecord(s.name, System.currentTimeMillis(), s.mtu))
                         onConnected()
@@ -361,14 +375,34 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                         TextMessage(m.messageId.sourceId, m.destinationId, m.messageId, text, m.receivedAt, m.hopCount),
                     )
                 }
-            if (stored.isNotEmpty()) {
+            // 私聊：单独一张表；messages 表里没有终端号，也没有「我发出的」那部分
+            store.recentPrivateMessages(200).sortedBy { it.receivedAt }.forEach { p ->
+                if (privMessages.size >= 200) return@forEach
+                privMessages.add(
+                    PrivateMessage(
+                        messageId = p.messageId,
+                        fromTerminal = p.fromTerminal,
+                        toTerminal = p.toTerminal,
+                        text = p.text,
+                        receivedAt = p.receivedAt,
+                        fromMe = p.fromMe,
+                    ),
+                )
+                val other = if (p.fromMe) p.toTerminal else p.fromTerminal
+                if (other.isNotEmpty() && !contacts.containsKey(other)) {
+                    contacts[other] = Contact(other, null, null, 0)
+                }
+            }
+            if (stored.isNotEmpty() || privMessages.isNotEmpty()) {
                 addLog(
                     LogLine.Level.INFO,
-                    "从本地库恢复 ${positions.size} 个节点位置、${texts.size} 条文字",
+                    "从本地库恢复 ${positions.size} 个节点位置、${texts.size} 条文字、${privMessages.size} 条私聊",
                 )
                 _state.value = _state.value.copy(
                     positions = positions.values.sortedBy { it.sourceId },
                     texts = texts.toList(),
+                    privateMessages = privMessages.toList(),
+                    contacts = contacts.values.toList(),
                 )
             }
         }.onFailure { addLog(LogLine.Level.WARN, "读本地库失败：${it.message}") }
@@ -379,8 +413,11 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 连接后先读能力版本：0x02 走 V2 业务封装，没有该特征或不是 02 就回退 V1。 */
     private fun onConnected() {
+        val link = _state.value.ble as? BleClient.State.Connected ?: return
+        _state.value = _state.value.copy(config = ConfigUi(boardText = "正在识别节点…", busy = true))
         viewModelScope.launch {
             val cap = runCatching { ble.readCapabilityVersion() }.getOrNull()
+            if (_state.value.ble !== link) return@launch
             val mode = _state.value.protocolMode
             val useV2 = when (mode) {
                 ProtocolMode.AUTO -> cap == V2Spec.VERSION
@@ -401,23 +438,29 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                         "配对未完成：请在手机上确认配对（核对 6 位数字），30 秒内短按板上 BOOT；随后重连或到「配置」页点「重新同步」",
                     )
                 }
-                startV2(bonded, cap)
+                if (_state.value.ble === link) startV2(bonded, cap)
             } else {
                 ble.leaveV2Mode()
                 _state.value = _state.value.copy(v2 = V2Ui(active = false, capability = cap))
                 if (mode == ProtocolMode.V1 && cap == V2Spec.VERSION) {
                     addLog(LogLine.Level.WARN, "手动强制 V1：这块板读到的能力版本是 0x02（V2），V1 帧大概率被拒")
+                } else if (mode == ProtocolMode.AUTO && cap == null) {
+                    addLog(LogLine.Level.WARN, "未读到能力版本（A127…0006）：按 V1 模式处理；看上面是否有 GATT 忙/读失败/没有该特征的提示")
                 }
+                _state.value = _state.value.copy(config = ConfigUi())
                 refreshBoardConfig()
             }
         }
     }
 
     private suspend fun startV2(bonded: Boolean, detectedCapability: Int? = null) {
+        val link = _state.value.ble as? BleClient.State.Connected ?: return
         val board = currentBoard ?: "板子"
         val cfgRaw = runCatching { ble.readConfig() }.getOrNull()
-        val cfg = GroupConfig.decode(cfgRaw)
+        val snapshot = describeConfig(board, cfgRaw)
+        val cfg = snapshot.boardConfig
         val deviceId = runCatching { ble.readDeviceId() }.getOrNull()
+        if (_state.value.ble !== link) return
         val terminal = TerminalIdentity.ensure(getApplication())
         v2TerminalId = terminal
         v2DeviceId = deviceId
@@ -434,27 +477,25 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         v2InboxBoot = cursor?.boot ?: 0L
         v2InboxSeq = cursor?.seq ?: 0L
         sendInboxSync()
-        val groupText = if (cfg == null) "未配组（读回全零）"
+        if (_state.value.ble !== link) return
+        val groupText = if (cfg == null) snapshot.boardText
         else "组号 ${cfg.groupHex()} · ${GroupConfig.slotName(cfg.slot)} · ${GroupConfig.roleName(cfg.role)}"
         _state.value = _state.value.copy(
             v2 = V2Ui(
                 active = true,
-                capability = detectedCapability ?: V2Spec.VERSION,
+                capability = detectedCapability,
                 groupId = cfg?.groupId,
                 nodeId = cfg?.slot,
                 role = cfg?.role,
                 deviceId = deviceId,
                 terminalId = TerminalIdentity.formatUuid(terminal),
                 bound = bound,
-                inboxNote = if (cfg == null) "未配组：先在「配置」页建组并写入" else null,
+                inboxNote = if (!snapshot.readable) snapshot.message else if (cfg == null) "未配组，请在配置页选择身份和组号" else null,
                 groupName = TerminalIdentity.groupName(getApplication(), cfg?.groupId ?: 0L)
                     ?: _state.value.v2.groupName,
                 myTerminalName = TerminalIdentity.terminalName(getApplication(), terminal),
             ),
-            config = _state.value.config.copy(
-                groupId = cfg?.groupId ?: _state.value.config.groupId,
-                boardText = "$board：$groupText",
-            ),
+            config = snapshot,
         )
         addLog(
             LogLine.Level.INFO,
@@ -479,10 +520,13 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             record(SendAttempt("重新同步", "-", false, "当前不是 V2 模式"))
             return
         }
+        val link = _state.value.ble as? BleClient.State.Connected ?: return
+        if (_state.value.config.busy) return
+        _state.value = _state.value.copy(config = _state.value.config.copy(busy = true))
         viewModelScope.launch {
             addLog(LogLine.Level.INFO, "重新同步 V2：检查配对、绑定、公告、收件箱")
             val bonded = runCatching { ble.ensureBonded() }.getOrDefault(false)
-            startV2(bonded)
+            if (_state.value.ble === link) startV2(bonded, _state.value.v2.capability)
         }
     }
 
@@ -768,17 +812,32 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                     addLog(LogLine.Level.WARN, "私聊不是发给本机终端的，已忽略")
                     return
                 }
-                privMessages.add(
-                    PrivateMessage(
-                        messageId = frame.messageId,
-                        fromTerminal = terminalHex,
-                        toTerminal = TerminalIdentity.bytesToHex(p.destinationTerminalId),
-                        text = p.text,
-                        receivedAt = now,
-                        fromMe = false,
-                    ),
-                )
-                if (privMessages.size > 200) privMessages.removeAt(0)
+                if (privMessages.none { !it.fromMe && it.messageId == frame.messageId }) {
+                    privMessages.add(
+                        PrivateMessage(
+                            messageId = frame.messageId,
+                            fromTerminal = terminalHex,
+                            toTerminal = TerminalIdentity.bytesToHex(p.destinationTerminalId),
+                            text = p.text,
+                            receivedAt = now,
+                            fromMe = false,
+                        ),
+                    )
+                    if (privMessages.size > 200) privMessages.removeAt(0)
+                }
+                runCatching {
+                    store.savePrivateMessage(
+                        StoredPrivateMessage(
+                            key = "in:${frame.messageId}",
+                            messageId = frame.messageId,
+                            fromTerminal = terminalHex,
+                            toTerminal = TerminalIdentity.bytesToHex(p.destinationTerminalId),
+                            text = p.text,
+                            receivedAt = now,
+                            fromMe = false,
+                        ),
+                    )
+                }.onFailure { addLog(LogLine.Level.WARN, "私聊写本地库失败：${it.message}") }
                 val known = contacts[terminalHex]
                 contacts[terminalHex] = if (known != null) {
                     known.copy(nodeId = frame.sourceId)
@@ -825,17 +884,32 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
             if (pending != null) {
                 val mid = r.key?.let { MessageId(it.sourceId, it.bootCounter, it.sequence) }
                     ?: MessageId(v2NodeId ?: 0, 0, 0)
+                val at = System.currentTimeMillis()
+                val fromHex = TerminalIdentity.bytesToHex(v2TerminalId)
                 privMessages.add(
                     PrivateMessage(
                         messageId = mid,
-                        fromTerminal = TerminalIdentity.bytesToHex(v2TerminalId),
+                        fromTerminal = fromHex,
                         toTerminal = pending.first,
                         text = pending.second,
-                        receivedAt = System.currentTimeMillis(),
+                        receivedAt = at,
                         fromMe = true,
                     ),
                 )
                 if (privMessages.size > 200) privMessages.removeAt(0)
+                runCatching {
+                    store.savePrivateMessage(
+                        StoredPrivateMessage(
+                            key = "out:$mid:${pending.first}:$at:${pending.second.hashCode()}",
+                            messageId = mid,
+                            fromTerminal = fromHex,
+                            toTerminal = pending.first,
+                            text = pending.second,
+                            receivedAt = at,
+                            fromMe = true,
+                        ),
+                    )
+                }.onFailure { addLog(LogLine.Level.WARN, "私聊写本地库失败：${it.message}") }
                 _state.value = _state.value.copy(privateMessages = privMessages.toList())
             }
         }
@@ -1010,20 +1084,10 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 组网配置 ----------------
 
-    /** 建组：生成一个 64 位组号，等选好角色再写进板子。 */
-    fun newGroup() {
-        val g = GroupConfig.newGroupId()
-        _state.value = _state.value.copy(
-            config = _state.value.config.copy(
-                groupId = g,
-                message = "已生成组号 ${GroupConfig.hex(g)}，选好板子角色后点写入",
-                saved = false,
-            ),
-        )
-    }
-
     /** 读回当前连着的板子上的配置。 */
     fun refreshBoardConfig() {
+        val link = _state.value.ble as? BleClient.State.Connected ?: return
+        if (_state.value.config.busy) return
         viewModelScope.launch {
             val board = currentBoard ?: "未连接"
             if (currentBoard == null) {
@@ -1042,30 +1106,23 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 return@launch
             }
-            val raw = ble.readConfig()
+            _state.value = _state.value.copy(config = _state.value.config.copy(busy = true, message = null))
+            val raw = runCatching { ble.readConfig() }.getOrNull()
+            if (_state.value.ble !== link) return@launch
             _state.value = _state.value.copy(config = describeConfig(board, raw))
         }
     }
 
     /** 写入组号 + 角色，然后读回逐字节比对。 */
-    fun writeBoardConfig(slot: Int, role: Int) {
-        val pending = _state.value.config.groupId
-        if (pending == null) {
-            _state.value = _state.value.copy(
-                config = _state.value.config.copy(message = "先生成组号（点「建组」）", saved = false),
-            )
-            return
-        }
-        if (currentBoard == null) {
-            _state.value = _state.value.copy(
-                config = _state.value.config.copy(message = "先连上一块板子", saved = false),
-            )
-            return
-        }
-        _state.value = _state.value.copy(config = _state.value.config.copy(busy = true, saved = false))
+    fun writeBoardConfig(intent: GroupConfig) {
+        val link = _state.value.ble as? BleClient.State.Connected ?: return
+        val previous = _state.value.config
+        if (!previous.readable || previous.busy || !NodeSetup.valid(intent)) return
+        val pending = intent.groupId
+        _state.value = _state.value.copy(config = previous.copy(busy = true, saved = false, message = null))
         viewModelScope.launch {
-            val intent = GroupConfig(pending, slot, role)
             val result = ble.writeAndReadBackConfig(intent.encode())
+            if (_state.value.ble !== link) return@launch
             val board = currentBoard ?: "板子"
             val cfg = when (result) {
                 is ConfigWriteResult.Ok -> {
@@ -1075,9 +1132,9 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                         result.readBack.contentEquals(intent.encode())
                     if (exact && read != null) {
                         ConfigUi(
-                            groupId = pending,
+                            boardConfig = read, readable = true, groupId = pending,
                             boardText = "$board：组号 ${read.groupHex()} · ${GroupConfig.slotName(read.slot)} · ${GroupConfig.roleName(read.role)}",
-                            message = "配置已保存；请长按 BOOT 退出配置模式后点「重新同步」",
+                            message = if (_state.value.v2.active) "配置已保存。长按 BOOT 退出配置模式后点「重新同步」" else "配置已保存，读回一致",
                             busy = false,
                             saved = true,
                         )
@@ -1100,8 +1157,8 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
                 ConfigWriteResult.NotConnected -> ConfigUi(
                     groupId = pending, boardText = "未连接", message = "连接已断开", busy = false,
                 )
-                ConfigWriteResult.WriteRejected -> ConfigUi(
-                    groupId = pending, boardText = "$board：写入被拒", message = "写入被拒：确认板子在配置模式（长按 BOOT 约 3 秒）；不是本机管理或别人的旧组时，需在板上短按 BOOT 授权后再试", busy = false,
+                ConfigWriteResult.WriteRejected -> previous.copy(
+                    saved = false, message = "写入被拒：确认板子在配置模式（长按 BOOT 约 3 秒）；不是本机管理或别人的旧组时，需在板上短按 BOOT 授权后再试", busy = false,
                 )
                 ConfigWriteResult.ReadFailed -> ConfigUi(
                     groupId = pending, boardText = "$board：读回失败", message = "写入成功但读回失败，未确认保存", busy = false,
@@ -1112,18 +1169,21 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun describeConfig(board: String, raw: ByteArray?): ConfigUi {
+        if (raw == null || raw.size != GroupConfig.SIZE) {
+            return ConfigUi(boardText = "$board · 读取失败", message = "请检查配对后重新读取节点")
+        }
         if (GroupConfig.isBlank(raw)) {
             return ConfigUi(
-                groupId = _state.value.config.groupId,
+                readable = true,
                 boardText = "$board：未配置（全零）",
                 message = null,
                 saved = false,
             )
         }
-        val cfg = GroupConfig.decode(raw)
-            ?: return ConfigUi(boardText = "$board：配置无法解析", message = "读回长度或版本不对", saved = false)
+        val cfg = GroupConfig.decode(raw)?.takeIf(NodeSetup::valid)
+            ?: return ConfigUi(boardText = "$board：配置无法解析", message = "请核对组号、身份、槽位和配置版本", saved = false)
         return ConfigUi(
-            groupId = _state.value.config.groupId ?: cfg.groupId,
+            boardConfig = cfg, readable = true, groupId = cfg.groupId,
             boardText = "$board：组号 ${cfg.groupHex()} · ${GroupConfig.slotName(cfg.slot)} · ${GroupConfig.roleName(cfg.role)}",
             message = null,
             saved = false,
@@ -1166,8 +1226,9 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     /** 发一个集合点（payload_type=3）：V1 8 字节；V2 16 字节带发布时间。 */
     fun sendRally(destination: Int, lat: Double, lon: Double) {
         if (_state.value.v2.active) {
-            val role = _state.value.v2.role
-            if (role != GroupConfig.ROLE_LEADER) {
+            val session = _state.value.v2
+            val board = _state.value.config.boardConfig
+            if (!NodeSetup.canPublish(session.role ?: 0, board, board, session)) {
                 record(SendAttempt("V2 集合点", "-", false, "只有队长（节点 1）能发布集合点"))
                 return
             }
@@ -1201,9 +1262,14 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
     /** 取一次本机位置并发送。没有新鲜定位就报错，让用户走手动坐标。 */
     @SuppressLint("MissingPermission")
     fun sendCurrentPosition(destination: Int) {
-        val loc = lastKnownLocation()
+        viewModelScope.launch { sendCurrentPositionNow(destination) }
+    }
+
+    /** 先主动要一次新鲜定位；拿不到再退回 5 分钟内的 last known。 */
+    private suspend fun sendCurrentPositionNow(destination: Int) {
+        val loc = fetchCurrentLocation()
         if (loc == null) {
-            record(SendAttempt("位置", "-", false, "没有定位：室内/未授权。请用「手动坐标」发送"))
+            record(SendAttempt("位置", "-", false, "没有定位：定位服务未开 / 未授权 / 室内无信号。请用「发送此坐标」手动给"))
             return
         }
         // V2 用采样时刻（Location.time），V1 忽略这个参数
@@ -1216,7 +1282,7 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(sharing = true)
         sharingJob = viewModelScope.launch {
             while (isActive) {
-                sendCurrentPosition(destination)
+                sendCurrentPositionNow(destination)
                 delay(intervalMs)
             }
         }
@@ -1228,10 +1294,92 @@ class ReceiveViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(sharing = false)
     }
 
+    private fun locationPermissionGranted(): Boolean {
+        val app = getApplication<Application>()
+        val fine = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    private val providerCandidates: List<String>
+        get() = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+        }
+
+    /**
+     * 主动拿一次当前位置：优先 FUSED，其次 GPS / NETWORK，逐个带超时；
+     * 全都失败再退回 [lastKnownLocation]（5 分钟内）。
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun fetchCurrentLocation(totalTimeoutMs: Long = 8_000L): Location? {
+        val app = getApplication<Application>()
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        if (!locationPermissionGranted()) return null
+        val enabled = providerCandidates.filter { p ->
+            runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)
+        }
+        if (enabled.isEmpty()) return lastKnownLocation()
+        val deadline = System.currentTimeMillis() + totalTimeoutMs
+        for (provider in enabled) {
+            val remain = deadline - System.currentTimeMillis()
+            if (remain <= 50) break
+            val loc = requestCurrentLocation(lm, provider, remain)
+            if (loc != null) return loc
+        }
+        return lastKnownLocation()
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun requestCurrentLocation(
+        lm: LocationManager,
+        provider: String,
+        timeoutMs: Long,
+    ): Location? = withTimeoutOrNull(timeoutMs) {
+        suspendCancellableCoroutine<Location?> { cont ->
+            val cancel = CancellationSignal()
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    if (cont.isActive) cont.resume(location)
+                }
+
+                @Deprecated("Android 10 及以下")
+                override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+
+                @Deprecated("Android 10 及以下")
+                override fun onProviderEnabled(provider: String) {}
+
+                @Deprecated("Android 10 及以下")
+                override fun onProviderDisabled(provider: String) {}
+            }
+            cont.invokeOnCancellation {
+                cancel.cancel()
+                runCatching { lm.removeUpdates(listener) }
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    lm.getCurrentLocation(provider, cancel, ContextCompat.getMainExecutor(getApplication())) { loc ->
+                        if (cont.isActive) cont.resume(loc)
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                }
+            } catch (e: SecurityException) {
+                if (cont.isActive) cont.resume(null)
+            } catch (e: IllegalArgumentException) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
+
     private fun lastKnownLocation(): Location? {
         val lm = getApplication<Application>().getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             ?: return null
-        val candidates = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        val candidates = providerCandidates
             .mapNotNull { provider ->
                 runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
             }

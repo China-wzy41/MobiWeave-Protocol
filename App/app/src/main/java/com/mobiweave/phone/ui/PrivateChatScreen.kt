@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,8 +42,9 @@ fun PrivateChatScreen(
     onSendPrivate: (String, String) -> Unit,
 ) {
     val v2 = state.v2.active
-    var target by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf("") }
+    // rememberSaveable：切走 Tab 再回来、或进程被回收后恢复，输入内容都还在。
+    var target by rememberSaveable { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf("") }
     val contacts = state.contacts
 
     // 联系人回来时默认选中第一个
