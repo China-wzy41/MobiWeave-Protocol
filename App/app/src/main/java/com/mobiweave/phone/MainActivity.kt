@@ -167,7 +167,6 @@ private fun AppRoot(vm: ReceiveViewModel) {
                 )
                 2 -> ConfigScreen(
                     state = state,
-                    onNewGroup = vm::newGroup,
                     onRefresh = vm::refreshBoardConfig,
                     onWrite = vm::writeBoardConfig,
                     onRenameTerminal = vm::updateTerminalName,

@@ -115,6 +115,12 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, 
         super<SQLiteOpenHelper>.close()
     }
 
+    // 另一版 v3 只增加了来源字段，同版本打开时不会触发 onUpgrade。
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (!db.isReadOnly) createPrivateMessages(db)
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // V2 新增 inbox_cursor 表；已有库升级时补建。
         if (oldVersion < 2) createInboxCursor(db)
