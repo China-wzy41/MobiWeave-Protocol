@@ -2,6 +2,10 @@
 
 A 主责，B 配合协议，D 配合电脑串口。
 
+## 开发测试
+
+[MW Studio S1.0](../tools/MWStudio/README.md) 支持多串口中文监测和原始日志记录。[RV2.2 候测版](releases/RV2.2/README.md) 增加状态快照与单播换路。仅构建 ESP32-S3 N16R8，尚待实板验证。
+
 ## 当前发布
 
 当前版本为 [RV2.1](releases/RV2.1/README.md)，适用于 ESP32-S3 N16R8（16 MB Flash、8 MB OPI PSRAM）。用 Arduino IDE 打开 [MobiWeaveV2.ino](releases/RV2.1/MobiWeaveV2/MobiWeaveV2.ino)。所有板共用一套程序，通过蓝牙配组。
